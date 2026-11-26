@@ -1,15 +1,17 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import tinynext from "../../tinynext/package.json" with { type: "json" };
 import pkg from "../package.json" with { type: "json" };
 
-// In the package, so the sites have its packages.
-const made = path.join(import.meta.dirname, "made");
-const bin = path.join(import.meta.dirname, "../node_modules/.bin");
+// Outside this repository, as a site would be, with this package's packages.
+const made = fs.mkdtempSync(path.join(os.tmpdir(), "create-tinynext-"));
+const packages = path.join(import.meta.dirname, "../node_modules");
+const bin = path.join(packages, ".bin");
 
 const run = (command: string, args: string[], cwd: string) => {
   const { status, stdout, stderr } = spawnSync(command, args, {
@@ -26,10 +28,6 @@ const create = (...args: string[]) =>
 
 const read = (file: string) => fs.readFileSync(path.join(made, file), "utf8");
 
-beforeAll(() => {
-  fs.rmSync(made, { recursive: true, force: true });
-  fs.mkdirSync(made);
-});
 afterAll(() => fs.rmSync(made, { recursive: true, force: true }));
 
 describe.each(["static", "workers"])("%s", (site) => {
@@ -37,8 +35,8 @@ describe.each(["static", "workers"])("%s", (site) => {
   const out = workers ? ".cloudflare/output/v1/workers/default/assets" : "dist";
 
   it("is made", () => {
-    const made = create(site, `--${workers ? "" : "no-"}workers`, "--no-install");
-    expect(made).toMatchObject({ status: 0 });
+    const created = create(site, `--${workers ? "" : "no-"}workers`, "--no-install");
+    expect(created).toMatchObject({ status: 0 });
     const { name, dependencies, devDependencies, scripts } = JSON.parse(
       read(`${site}/package.json`),
     );
@@ -49,6 +47,7 @@ describe.each(["static", "workers"])("%s", (site) => {
     expect(read(`${site}/.gitignore`)).toContain(".tinynext/");
     expect(read(`${site}/AGENTS.md`).includes("npm run deploy")).toBe(workers);
     if (workers) expect(read("workers/cloudflare.config.ts")).toContain('name: "workers"');
+    fs.symlinkSync(packages, path.join(made, site, "node_modules"));
   });
 
   it("builds", { timeout: 60000 }, () => {
@@ -59,9 +58,9 @@ describe.each(["static", "workers"])("%s", (site) => {
     expect(page).not.toMatch(/<script(?! type="speculationrules")/);
   });
 
-  it("has no type errors", { timeout: 60000 }, () => {
-    const checked = run(path.join(bin, "tsc"), [], path.join(made, site));
-    expect(checked.output).toBe("");
+  it("passes its check", { timeout: 60000 }, () => {
+    const checked = run(path.join(bin, "vp"), ["check"], path.join(made, site));
+    expect(checked.status, checked.output).toBe(0);
   });
 });
 

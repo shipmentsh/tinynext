@@ -14,7 +14,7 @@
     "format": "vp run -r format"
   },
   "devDependencies": {
-    "@types/node": "^24",
+    "@types/node": "^26.6.11",
     "vite-plus": "1.8.0"
   },
   "overrides": {

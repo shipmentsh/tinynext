@@ -29,6 +29,6 @@ export const managerFiles = (workers: boolean): Record<string, string> => ({
   // pnpm's install fails until it knows about each package with an install script.
   ...(manager === "pnpm" &&
     workers && { "pnpm-workspace.yaml": "allowBuilds:\n  workerd: true\n" }),
-  // tsc and tinynext need a node_modules folder, which Yarn otherwise doesn't make.
+  // Vite+ and tinynext need a node_modules folder, which Yarn otherwise doesn't make.
   ...(manager === "yarn" && { ".yarnrc.yml": "nodeLinker: node-modules\n" }),
 });

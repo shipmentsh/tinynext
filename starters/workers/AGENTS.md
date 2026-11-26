@@ -7,11 +7,12 @@ Next.js App Router files on Preact, built by Vite. Read `node_modules/tinynext/R
 - `vite.config.ts` has the options, as there's no `next.config`. Middleware and ISR aren't supported. The build says so when a site uses something that isn't.
 - Cookies, headers, server actions and other code for each request need Cloudflare Workers: `tinynext({ workers: true })`. Read them in a component inside `<Suspense>` and the rest of the page stays static.
 
-| | |
-| --- | --- |
-| Run | `npm run dev` |
-| Check types | `npm run check` |
-| Build | `npm run build`, then `npm run preview` |
+|                                  |                                         |
+| -------------------------------- | --------------------------------------- |
+| Run                              | `npm run dev`                           |
+| Check formatting, lint and types | `npm run check`                         |
+| Format                           | `npm run format`                        |
+| Build                            | `npm run build`, then `npm run preview` |
 
 ## Cloudflare Workers
 
