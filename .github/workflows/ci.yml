@@ -1,0 +1,23 @@
+name: CI
+
+# Runs by hand only, until the project is ready for CI.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run check
+      - run: bun run test
+      - run: bunx playwright install --with-deps chromium
+        working-directory: packages/tinynext
+      - run: bun run test:e2e

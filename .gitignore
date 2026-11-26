@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.tinynext/
+.cloudflare/
+.vite*/
+test-results/
+playwright-report/
+.DS_Store
+/packages/tinynext/README.md
+/packages/tinynext/LICENSE
+/packages/tinynext/test/edits/
+/packages/tinynext/test/e2e/results/
+/packages/tinynext/test/made/
+/packages/create-tinynext/test/made/
+/packages/create-tinynext/starters/

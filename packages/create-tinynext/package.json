@@ -1,0 +1,56 @@
+{
+  "name": "create-tinynext",
+  "version": "0.1.0",
+  "description": "Makes a tinynext site: Next.js App Router files, Preact, and almost no JavaScript",
+  "keywords": [
+    "cloudflare-workers",
+    "nextjs",
+    "preact",
+    "starter",
+    "static-site",
+    "template",
+    "tinynext",
+    "vite"
+  ],
+  "homepage": "https://github.com/app-foundation/tinynext#readme",
+  "bugs": "https://github.com/app-foundation/tinynext/issues",
+  "license": "MIT",
+  "author": "App Foundation",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/app-foundation/tinynext.git",
+    "directory": "packages/create-tinynext"
+  },
+  "bin": {
+    "create-tinynext": "dist/index.mjs"
+  },
+  "files": [
+    "dist",
+    "starters"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "vp pack",
+    "test": "vp test",
+    "check": "vp check",
+    "format": "vp check --fix",
+    "prepack": "vp pack && rm -rf starters && mkdir starters && cp -R ../../starters/static ../../starters/workers starters/",
+    "postpack": "rm -rf starters"
+  },
+  "devDependencies": {
+    "@clack/prompts": "1.9.0",
+    "@cloudflare/vite-plugin": "2.0.0-rc.4",
+    "@types/node": "^24",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "cf": "1.0.0-rc.6",
+    "preact": "11.2.0",
+    "tinynext": "workspace:*",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

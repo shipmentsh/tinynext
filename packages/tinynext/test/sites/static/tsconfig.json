@@ -1,0 +1,5 @@
+{
+  "extends": "tinynext/tsconfig",
+  "compilerOptions": { "paths": { "@/*": ["./*"] } },
+  "include": ["app", "components", "*.ts", "*.tsx"]
+}

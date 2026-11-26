@@ -1,0 +1,13 @@
+{
+  "name": "test-static",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "preact": "11.2.0",
+    "tinynext": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0"
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "name": "tinynext",
+  "version": "0.1.0",
+  "description": "Next.js App Router files, Preact, and almost no JavaScript: marketing sites on Vite",
+  "keywords": [
+    "app-router",
+    "cloudflare-workers",
+    "islands",
+    "nextjs",
+    "preact",
+    "static-site",
+    "vite-plugin"
+  ],
+  "homepage": "https://github.com/app-foundation/tinynext#readme",
+  "bugs": "https://github.com/app-foundation/tinynext/issues",
+  "license": "MIT",
+  "author": "App Foundation",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/app-foundation/tinynext.git",
+    "directory": "packages/tinynext"
+  },
+  "files": [
+    "dist",
+    "types",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./*/client/forms.*",
+    "./dist/client/live.js",
+    "./*/server/*"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/plugin/index.d.ts",
+      "default": "./dist/plugin/index.js"
+    },
+    "./types": {
+      "types": "./types/index.d.ts"
+    },
+    "./tsconfig": "./types/site.json",
+    "./*": {
+      "types": "./dist/next/*.d.ts",
+      "default": "./dist/next/*.js"
+    }
+  },
+  "scripts": {
+    "build": "vp pack",
+    "test": "vp pack && vp test",
+    "test:e2e": "vp pack && playwright test",
+    "check": "vp check",
+    "format": "vp check --fix",
+    "prepack": "vp pack && cp ../../README.md ../../LICENSE ."
+  },
+  "dependencies": {
+    "@babel/core": "^7",
+    "@capsizecss/unpack": "^4.0.1",
+    "@preact/preset-vite": "2.10.6",
+    "preact-iso": "2.12.2",
+    "preact-render-to-string": "6.8.3",
+    "preact-root-fragment": "0.3.1",
+    "satteri": "^0.11.7",
+    "sharp": "^0.35.5",
+    "takumi-js": "2.22.1",
+    "vite-plugin-satteri": "0.3.13"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.4",
+    "@playwright/test": "1.65.0",
+    "@types/node": "^24",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-rsc": "0.5.39",
+    "estree-walker": "^3.0.3",
+    "magic-string": "^1.4.5",
+    "preact": "11.2.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0"
+  },
+  "peerDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "preact": "^11.2.0",
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/vite-plugin": {
+      "optional": true
+    },
+    "@types/react": {
+      "optional": true
+    },
+    "@types/react-dom": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

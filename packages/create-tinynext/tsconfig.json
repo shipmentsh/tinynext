@@ -1,0 +1,5 @@
+{
+  "extends": "../tinynext/tsconfig.json",
+  "compilerOptions": { "resolveJsonModule": true, "paths": {} },
+  "include": ["src", "test/*.ts", "vite.config.ts"]
+}

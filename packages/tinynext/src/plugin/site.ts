@@ -1,0 +1,137 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { normalizePath } from "vite";
+
+import type { Tags } from "../document.js";
+import type { ImageOptions } from "./images.js";
+import type { MdxOptions } from "./mdx.js";
+import { scanRoutes } from "./routes.js";
+import { hash, scanSources } from "./sources.js";
+import type { Sources } from "./sources.js";
+
+/** dist/, which holds the code that runs in the browser and on the server. */
+export const runtime = (file: string) =>
+  normalizePath(fileURLToPath(new URL(`../${file}.js`, import.meta.url)));
+
+const DIST = normalizePath(fileURLToPath(new URL("../", import.meta.url)));
+
+export interface Options {
+  /** Adds server-rendered pages, live parts, actions and bindings, on Cloudflare Workers. */
+  workers?: boolean | object;
+  /** What next.config has as `images`. */
+  images?: ImageOptions;
+  /** What Sätteri compiles MDX with. */
+  mdx?: MdxOptions;
+}
+
+export interface Island {
+  id: string;
+  /** From the project's root. */
+  file: string;
+  name: string;
+  /** The package it's from, what imports that, and where the browser's code has it. */
+  source?: string;
+  importer?: string;
+  from?: { file: string; name: string };
+}
+
+/** What the plugins know about the site they build. */
+export class Site {
+  root = "";
+  dev = false;
+  outDir = "dist";
+  assetsDir = "assets";
+  readonly workers: boolean;
+  /** Client components, as the server build finds them. */
+  islands = new Map<string, Island>();
+  /** The modules in each stylesheet, once the server code is built. */
+  styles = new Map<string, string[]>();
+  /** Files with server actions, as the server build finds them. */
+  actions = new Set<string>();
+  /** Which of what costs something the code uses, once the server code is built. */
+  uses = new Set<string>();
+  /** Modules and what they import, once the server code is built. */
+  graph = new Map<string, string[]>();
+  /** Route files the Worker needs, once the pages are rendered. */
+  dynamic: Set<string> | null = null;
+  /** Scripts and styles of the pages the Worker renders. */
+  tags: Record<string, Tags & { part?: string }> = {};
+  /** Component ids, by page script. */
+  scripts = new Map<string, string[]>();
+  shared = new Set<string>();
+  /** The paths generateStaticParams lists, by route file. */
+  listed = new Map<string, string[]>();
+  flags = { SLOTS: true, ACTIONS: true, TYPES: true, LAZY: false, NAVIGATE: true, IDS: true };
+  /** Client components with a library, which the page's script fetches. */
+  lazy = new Set<string>();
+  /** Whether images can be asked for that the build doesn't make. */
+  resizes = false;
+  /** The files of fonts that are fetched first, by their stylesheet. */
+  fonts = new Map<string, string[]>();
+  /** Whether a package uses what React 19 added. */
+  react19 = false;
+  #sources: Sources | null = null;
+
+  constructor(readonly options: Options) {
+    this.workers = !!options.workers;
+  }
+
+  /** The environment whose code renders pages while building. */
+  get renderer() {
+    return this.workers ? "prerender" : "ssr";
+  }
+
+  isServer(environment: string) {
+    return environment === "ssr" || environment === "prerender";
+  }
+
+  /** Whether it's our own code, which runs in the browser or on the server. */
+  isRuntime(file: string) {
+    return file.startsWith(DIST);
+  }
+
+  rel(id: string) {
+    return normalizePath(path.relative(this.root, id.split("?")[0]!));
+  }
+
+  routes() {
+    return scanRoutes(this.root);
+  }
+
+  sources() {
+    return (this.#sources ??= scanSources(this.root, ["public", this.outDir]));
+  }
+
+  /** Files of the project's own that start something in the browser. */
+  entries() {
+    const { instrumentation } = this.routes();
+    return [...this.sources().client, ...(instrumentation ? [instrumentation] : [])];
+  }
+
+  /** Whether a file got or lost a directive. */
+  forgetSources() {
+    const before = JSON.stringify(this.#sources);
+    this.#sources = null;
+    return JSON.stringify(this.sources()) !== before;
+  }
+
+  /** Files with server actions, by the id those have. Those nothing imports have no endpoint. */
+  actionFiles() {
+    const { server, inline } = this.sources();
+    const files = this.dev ? [...server, ...inline] : [...this.actions];
+    return new Map(files.map((file) => [hash(file), file]));
+  }
+
+  islandsIn(file: string) {
+    return [...this.islands.values()].filter((island) => island.file === file);
+  }
+
+  /** Every module a file imports. */
+  reach(file: string, seen = new Set<string>()) {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const next of this.graph.get(file) ?? []) this.reach(next, seen);
+    return seen;
+  }
+}

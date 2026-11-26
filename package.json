@@ -1,0 +1,23 @@
+{
+  "name": "tinynext-repo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "packages/tinynext/test/sites/*"
+  ],
+  "scripts": {
+    "build": "vp run --cache -r build",
+    "test": "vp run --cache -r test",
+    "test:e2e": "vp run -r test:e2e",
+    "check": "vp run --cache -r check",
+    "format": "vp run -r format"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "vite-plus": "1.8.0"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+  }
+}

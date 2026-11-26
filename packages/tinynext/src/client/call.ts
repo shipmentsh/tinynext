@@ -1,0 +1,38 @@
+import type { Action } from "./form.js";
+
+/** The browser's side of a server action: a POST. */
+export function call(id: string, bound: unknown[] = []): Action {
+  return Object.assign(
+    async (...rest: unknown[]) => {
+      const args = [...bound, ...rest];
+      const form = args.at(-1);
+      const isForm = form instanceof FormData;
+      if (isForm && args.length > 1) form.set("$args", JSON.stringify(args.slice(0, -1)));
+      const response = await fetch("/_actions/" + id, {
+        method: "POST",
+        body: isForm ? form : JSON.stringify(args),
+        headers: { "x-action": "1", ...(!isForm && { "content-type": "application/json" }) },
+      });
+      // A page from before a deploy calls an action that's gone.
+      if (response.status === 410) return location.reload();
+      if (!response.ok) throw new Error(`Action failed: ${response.status}`);
+      const { value, to, reload } = (await response.json()) as {
+        value?: unknown;
+        to?: string;
+        reload?: boolean;
+      };
+      if (!to && !reload) return value;
+      if (to) location.assign(to);
+      // It's still this page when only the hash is another.
+      if (!to || location.href === new URL(to, location.href).href) location.reload();
+      // Leaving the page: nothing after the call should run. Going back must not find it waiting.
+      addEventListener("pageshow", ({ persisted }) => persisted && location.reload());
+      return new Promise(() => {});
+    },
+    {
+      $action: id,
+      $args: bound,
+      bind: (_: unknown, ...more: unknown[]) => call(id, [...bound, ...more]),
+    },
+  );
+}
