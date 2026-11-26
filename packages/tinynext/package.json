@@ -1,7 +1,6 @@
 {
   "name": "tinynext",
   "version": "0.1.0",
-  "description": "Next.js App Router files, Preact, and almost no JavaScript: marketing sites on Vite",
   "keywords": [
     "app-router",
     "cloudflare-workers",
@@ -23,7 +22,7 @@
   "files": [
     "dist",
     "types",
-    "LICENSE",
+    "LICENSE.md",
     "README.md"
   ],
   "type": "module",
@@ -52,7 +51,7 @@
     "test:e2e": "vp pack && playwright test",
     "check": "vp check",
     "format": "vp check --fix",
-    "prepack": "vp pack && cp ../../README.md ../../LICENSE ."
+    "prepack": "vp pack && cp ../../README.md ."
   },
   "dependencies": {
     "@babel/core": "^7",

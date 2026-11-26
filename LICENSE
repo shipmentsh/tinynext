@@ -19,27 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-dist/plugin/index.js includes code from these packages, and types/vite.d.ts is
-from Vite, all under the MIT License above:
-
-@vitejs/plugin-rsc (https://github.com/vitejs/vite-plugin-react)
-Copyright (c) 2019-present, Yuxi (Evan) You and Vite contributors
-
-magic-string (https://github.com/Rich-Harris/magic-string)
-Copyright 2018 Rich Harris
-
-estree-walker (https://github.com/Rich-Harris/estree-walker)
-Copyright (c) 2015-20 its contributors
-(https://github.com/Rich-Harris/estree-walker/graphs/contributors)
-
-@jridgewell/sourcemap-codec (https://github.com/jridgewell/sourcemaps)
-Copyright 2024 Justin Ridgewell
-
-Vite (https://github.com/vitejs/vite)
-Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
-
-preact (https://github.com/preactjs/preact)
-Copyright (c) 2015-present Jason Miller
