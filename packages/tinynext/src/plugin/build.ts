@@ -10,10 +10,11 @@ import { STYLES } from "./dev.js";
 import { inParallel, makeImages, makesSizes } from "./images.js";
 import { inNode, inWorkerd } from "./render.js";
 import type { Renderer } from "./render.js";
-import { filesOf, globToRegExp, toGlob } from "./routes.js";
+import { report } from "./report.js";
+import { filesOf, globToRegExp, toGlobs } from "./routes.js";
 import type { RouteFile } from "./routes.js";
 import type { Site } from "./site.js";
-import { findShared, ids, scriptKey } from "./virtual.js";
+import { findShared, ids, scriptKey, waits } from "./virtual.js";
 import { workerModules } from "./workers.js";
 
 const INLINE = 4096;
@@ -22,6 +23,9 @@ const LIBRARY = /node_modules\/(?!\.)(?!(preact|preact-[\w-]+|tinynext)\/)(?!.*n
 const REACT_19 =
   /\b(use(Optimistic|ActionState|FormStatus)|ViewTransition|addTransitionType)\b|\bimport\b[^;"']*[{,]\s*(cache(Signal)?|requestFormReset|pre(load|init)(Module)?|preconnect|prefetchDNS)\b[^;"']*["']react(-dom)?["']/;
 const CSS = /\.css$/;
+const WAKE = /tinynext\/dist\/client\/wake\.js$/;
+/** Where a script that waits names the rest of its page's script, until the build knows its files. */
+const REST = /(["'`])tinynext:rest\/(\w+)\1/g;
 /** What's only in a page for code with it. */
 const USED = /\b(useParams|useId|onNavigate)\b/g;
 /** A path in what a client component is sent. */
@@ -76,6 +80,7 @@ export function build(site: Site, options: Options): Plugin {
                 );
         }
         if (name !== "client") return;
+        fillRest(bundle);
         // Styles come from the server's build, which has every component's.
         for (const [file, output] of Object.entries(bundle)) {
           if (output.type === "asset" ? CSS.test(file) : output.facadeModuleId === "\0" + ids.empty)
@@ -88,16 +93,70 @@ export function build(site: Site, options: Options): Plugin {
 }
 
 async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
+  const { routes, notFound } = site.routes();
+  const routeOf = new Map(
+    [...routes, ...(notFound ? [notFound] : [])].map((route) => [route.file, route]),
+  );
+  const { output, modules, built } = await renderServer(site, builder, options);
+  const plan = planWorker(site, builder, built, routeOf);
+  const scripts = chooseScripts(site, plan, routeOf);
+  const chunks = await buildClient(site, builder, plan, scripts);
+  const made = { output, modules, built, plan, scripts, chunks, routeOf };
+  const cssOf = await writeSite(site, builder, made);
+  const { pages, onRequest } = plan;
   const { logger } = builder.config;
-  const { routes, notFound, statics } = site.routes();
-  const server = builder.environments[site.renderer]!;
-  const client = builder.environments.client!;
-  const { assetsDir } = site;
-  const outDir = path.resolve(site.root, client.config.build.outDir);
+  report(
+    [
+      ...pages.map((one) => ({
+        path: routeOf.get(one.file)!.path,
+        script: scripts.scriptOf.get(one) ?? null,
+        css: cssOf(one.file),
+      })),
+      ...[...scripts.workerScripts].map(([file, script]) => ({
+        path: routeOf.get(file)!.path,
+        script,
+        css: cssOf(file),
+      })),
+    ],
+    chunks,
+    path.resolve(site.root, builder.environments.client!.config.build.outDir),
+    logger,
+    site.options.budget,
+  );
+  for (const { file, path: at, made } of built)
+    if (made.kind === "dynamic")
+      logger.info(`  ${at ?? routeOf.get(file)!.path} is rendered on request: ${made.reads}`);
+  for (const { path: at, made } of pages)
+    if (/<meta property="og:image" content="\/(?!\/)/.test(made.page.head))
+      logger.warn(
+        `  ${at} has a social image without a domain. Set metadataBase in the root layout.`,
+      );
 
+  const paths = withoutRedundant([
+    ...routes.filter(({ file }) => onRequest.has(file)).flatMap((route) => toGlobs(route.path)),
+    ...(plan.live.size ? ["/_live"] : []),
+    ...(site.resizes ? ["/_next/image"] : []),
+    ...(site.actionFiles().size ? ["/_actions/*"] : []),
+  ]);
+  const fits = paths.length <= MAX_RULES && paths.every((path) => path.length <= MAX_RULE);
+  if (!fits)
+    logger.info(
+      "  The Worker answers every path but those of files, since Cloudflare can't take a rule for each of its own.",
+    );
+  const globs = fits ? paths : ["/*"];
+  options.done({
+    workerPaths: [...globs, ...exceptions(globs, plan.files, site.assetsDir)],
+    hasNotFound: !!notFound,
+  });
+}
+
+type RouteOf = Map<string, RouteFile>;
+
+/** Builds the server, and renders every path with it. */
+async function renderServer(site: Site, builder: ViteBuilder, options: Options) {
+  const server = builder.environments[site.renderer]!;
   const [{ output }] = asOutputs(await builder.build(server)) as [Rollup.RollupOutput];
   const main = output.find((chunk) => chunk.type === "chunk" && chunk.isEntry)!.fileName;
-
   const modules = site.workers ? workerModules(output) : {};
   const renderer = site.workers
     ? await inWorkerd(site, builder, main, modules, options.worker(), options.cloudflare)
@@ -109,24 +168,26 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
     await renderer.close();
   }
   checkRendered(site, built);
+  return { output, modules, built };
+}
 
-  const routeOf = new Map(
-    [...routes, ...(notFound ? [notFound] : [])].map((route) => [route.file, route]),
-  );
+type Plan = ReturnType<typeof planWorker>;
 
-  // What the Worker has to do.
+/** What the Worker has to do, and which files are built. */
+function planWorker(site: Site, builder: ViteBuilder, built: Built[], routeOf: RouteOf) {
   const pages = built.filter(isPage);
   if (!site.uses.has("useParams")) for (const { made } of pages) delete made.page.params;
   const live = new Set(pages.filter(({ made }) => made.page.live.length).map(({ file }) => file));
   const onRequest = new Set(
     built.filter(({ made }) => made.kind === "dynamic").map(({ file }) => file),
   );
-  site.dynamic = new Set([...live, ...onRequest]);
+  const dynamic = new Set([...live, ...onRequest]);
+  site.dynamic = dynamic;
   const files = [
     ...built
       .filter(({ made }) => made.kind !== "dynamic" && made.kind !== "notFound")
       .map(({ path: at }) => at!),
-    ...statics.map((one) => one.path),
+    ...site.routes().statics.map((one) => one.path),
     ...publicFiles(builder),
     ...redirectsIn(builder.config.publicDir).filter((from) => !/[*:]/.test(from)),
   ];
@@ -135,37 +196,73 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
     if (at && made.kind !== "notFound" && routeOf.get(file)!.keys.length)
       site.listed.set(file, [...(site.listed.get(file) ?? []), at]);
   findShared(site, files);
+  return { pages, live, onRequest, dynamic, files };
+}
 
-  // Each page has one script, with the client components it really rendered.
+type Scripts = ReturnType<typeof chooseScripts>;
+
+/** Each page has one script, with the client components it really rendered. */
+function chooseScripts(site: Site, { pages, dynamic }: Plan, routeOf: RouteOf) {
   site.scripts.clear();
   const scriptOf = new Map(pages.map((page) => [page, scriptKey(site, page.made.page.islands)]));
   const workerScripts = new Map(
-    [...site.dynamic]
+    [...dynamic]
       .filter((file) => routeOf.get(file)!.kind === "page")
       .map((file) => [file, scriptKey(site, islandsOf(site, routeOf.get(file)!))]),
   );
   site.lazy = findLazy(site);
   setFlags(site, pages);
   const resizing = [
-    ...[...site.dynamic].flatMap((file) => filesOf(routeOf.get(file)!)),
+    ...[...dynamic].flatMap((file) => filesOf(routeOf.get(file)!)),
     ...[...site.islands.values()].map(({ file }) => file),
   ].filter((file) => makesSizes(site) && hasImages(site, file));
   site.resizes = site.workers && resizing.length > 0;
+  return { scriptOf, workerScripts, resizing };
+}
 
+/** The browser's scripts. */
+async function buildClient(site: Site, builder: ViteBuilder, { live }: Plan, scripts: Scripts) {
+  const client = builder.environments.client!;
   const input: Record<string, string> = {};
-  for (const key of site.scripts.keys()) input[`page-${key}`] = ids.page(key);
+  for (const [key, islands] of site.scripts) {
+    input[`page-${key}`] = ids.page(key);
+    if (waits(site, islands)) input[`rest-${key}`] = ids.rest(key);
+  }
   for (const file of live) {
-    const key = workerScripts.get(file);
+    const key = scripts.workerScripts.get(file);
     if (key) input[`part-${key}`] = ids.part(key);
   }
   if (live.size) input.live = ids.live;
   client.config.build.rolldownOptions.input = Object.keys(input).length
     ? input
     : { empty: ids.empty };
-  const chunks = asOutputs(await builder.build(client))
+  // A page whose client components wait loads this first, without Preact.
+  if (Object.keys(input).some((name) => name.startsWith("rest-")))
+    (client.config.build.rolldownOptions.output as Rollup.OutputOptions).codeSplitting = {
+      groups: [{ name: "wake", test: WAKE, priority: 1 }, ...groupsOf(client)],
+    };
+  return asOutputs(await builder.build(client))
     .flatMap((one) => one.output)
     .filter((one) => one.type === "chunk");
+}
 
+interface Made {
+  output: Rollup.RollupOutput["output"];
+  modules: Record<string, unknown>;
+  built: Built[];
+  plan: Plan;
+  scripts: Scripts;
+  chunks: Rollup.OutputChunk[];
+  routeOf: RouteOf;
+}
+
+/** Writes the pages, files and images, and the tags of the pages the Worker renders. */
+async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
+  const { output, modules, built, plan, scripts, chunks, routeOf } = made;
+  const { pages, live, onRequest } = plan;
+  const { routes, statics } = site.routes();
+  const { assetsDir } = site;
+  const outDir = path.resolve(site.root, builder.environments.client!.config.build.outDir);
   const tagsOf = scriptTags(chunks);
   const cssOf = styleTags(site, output, outDir, routeOf);
   const fontsOf = fontTags(site, output);
@@ -188,13 +285,14 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
 
   const documents = pages.map((page) => {
     const { page: rendered } = page.made;
-    const { head, foot } = tagsFor(page.file, scriptOf.get(page) ?? null);
+    const { head, foot } = tagsFor(page.file, scripts.scriptOf.get(page) ?? null);
     const tags = { head, foot: foot + (rendered.live.length ? liveTag : "") };
     return toDocument(rendered, tags);
   });
   for (const { path: at = "", made } of built)
     if (made.kind === "file") write(outDir, decodePath(at), Buffer.from(made.body, "latin1"));
     else if (made.kind === "redirect") write(outDir, toFileName(at), redirectPage(made.to));
+  const { resizing } = scripts;
   const sent = pages.flatMap(({ made }, i) =>
     made.page.islands.some((id) => resizing.includes(site.islands.get(id)!.file))
       ? [...documents[i]!.matchAll(SENT)].map(([, file]) => JSON.parse(`"${file}"`) as string)
@@ -206,12 +304,12 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
     outDir,
     assetsDir,
     cacheDir: builder.config.cacheDir,
-    logger,
+    logger: builder.config.logger,
   });
   for (const [i, { path: at = "" }] of pages.entries())
     write(outDir, toFileName(at), withImages(documents[i]!));
   site.tags = {};
-  for (const [file, key] of workerScripts) {
+  for (const [file, key] of scripts.workerScripts) {
     const tags = tagsFor(file, key);
     const part =
       key && live.has(file) ? chunks.find((chunk) => chunk.name === `part-${key}`) : undefined;
@@ -222,32 +320,7 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
     };
   }
   writeHostFiles(outDir, builder.config.publicDir, built, assetsDir);
-
-  for (const { file, path: at, made } of built)
-    if (made.kind === "dynamic")
-      logger.info(`  ${at ?? routeOf.get(file)!.path} is rendered on request: ${made.reads}`);
-  for (const { path: at, made } of pages)
-    if (/<meta property="og:image" content="\/(?!\/)/.test(made.page.head))
-      logger.warn(
-        `  ${at} has a social image without a domain. Set metadataBase in the root layout.`,
-      );
-
-  const paths = withoutRedundant([
-    ...routes.filter(({ file }) => onRequest.has(file)).map((route) => toGlob(route.path)),
-    ...(live.size ? ["/_live"] : []),
-    ...(site.resizes ? ["/_next/image"] : []),
-    ...(site.actionFiles().size ? ["/_actions/*"] : []),
-  ]);
-  const fits = paths.length <= MAX_RULES && paths.every((path) => path.length <= MAX_RULE);
-  if (!fits)
-    logger.info(
-      "  The Worker answers every path but those of files, since Cloudflare can't take a rule for each of its own.",
-    );
-  const globs = fits ? paths : ["/*"];
-  options.done({
-    workerPaths: [...globs, ...exceptions(globs, files, assetsDir)],
-    hasNotFound: !!notFound,
-  });
+  return cssOf;
 }
 
 const asOutputs = (result: unknown) =>
@@ -300,7 +373,7 @@ function checkRendered(site: Site, built: Built[]) {
     const reads =
       made.kind === "dynamic"
         ? made.reads
-        : isPage({ made, file }) && made.kind === "page" && made.page.live.length
+        : made.kind === "page" && made.page.live.length
           ? made.page.reads.join(", ")
           : null;
     if (reads)
@@ -326,6 +399,28 @@ function imagesIn(site: Site, output: Rollup.RollupOutput["output"], files: stri
     .map((one) => "/" + one.fileName);
 }
 
+const groupsOf = (client: ViteBuilder["environments"][string]) => {
+  const { codeSplitting } = client.config.build.rolldownOptions.output as Rollup.OutputOptions;
+  return (typeof codeSplitting === "object" && codeSplitting.groups) || [];
+};
+
+/** A script that waits gets the files of the rest of the page's script, with what those import. */
+function fillRest(bundle: Rollup.OutputBundle) {
+  const chunks = Object.values(bundle).filter((one) => one.type === "chunk");
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  for (const chunk of chunks)
+    chunk.code = chunk.code.replace(REST, (_, __, key: string) => {
+      const rest = chunks.find((one) => one.isEntry && one.name === `rest-${key}`)!;
+      const files = new Set([rest.fileName]);
+      for (const file of files) byFile.get(file)?.imports.forEach((one) => files.add(one));
+      // Not what the page has loaded already, such as wake.
+      const loaded = new Set([chunk.fileName, ...chunk.imports]);
+      return JSON.stringify(
+        [...files].filter((file) => !loaded.has(file)).map((file) => "/" + file),
+      );
+    });
+}
+
 /** Every client component a page could render. */
 function islandsOf(site: Site, route: RouteFile) {
   const reached = new Set<string>();
@@ -337,11 +432,15 @@ function islandsOf(site: Site, route: RouteFile) {
 const hasLibrary = (site: Site, file: string) =>
   [...site.reach(file)].some((one) => one.endsWith("dist/next/dynamic.js") || LIBRARY.test(one));
 
-/** Client components that aren't in the page's script, but fetched by it. */
-const findLazy = (site: Site) =>
-  new Set(
-    [...site.islands.values()].filter(({ file }) => hasLibrary(site, file)).map(({ id }) => id),
+/** Client components that aren't in the page's script, but fetched by it. An error.tsx is fetched when one fails. */
+function findLazy(site: Site) {
+  const catchers = site.catchers();
+  return new Set(
+    [...site.islands.values()]
+      .filter(({ id, file, start }) => start || catchers.has(id) || hasLibrary(site, file))
+      .map(({ id }) => id),
   );
+}
 
 /** Leaves out of the loader what no page sends to a client component. */
 function setFlags(site: Site, pages: Page[]) {
@@ -353,6 +452,7 @@ function setFlags(site: Site, pages: Page[]) {
     TYPES: sends("$t"),
     LAZY: site.lazy.size > 0,
     NAVIGATE: site.uses.has("onNavigate"),
+    CATCH: site.catchers().size > 0,
     IDS:
       site.uses.has("useId") ||
       [...site.islands.values()].some(({ file }) => hasLibrary(site, file)),
@@ -404,13 +504,13 @@ function styleTags(
   for (const one of output)
     if (one.type === "asset" && CSS.test(one.fileName))
       styles.set(one.fileName, String(one.source).trim());
-  const tag = (file: string) => {
+  const tag = memo((file: string) => {
     const css = styles.get(file)!;
     if (css.length < INLINE && !css.includes("</style")) return `<style>${css}</style>`;
     write(outDir, file, css);
     return `<link rel="stylesheet" href="/${file}">`;
-  };
-  return (file: string) => {
+  });
+  return memo((file: string) => {
     const reached = new Set<string>();
     for (const one of filesOf(routes.get(file)!)) site.reach(one, reached);
     const order = [...reached];
@@ -427,7 +527,7 @@ function styleTags(
       .sort(([a], [b]) => a - b)
       .map(([, css]) => tag(css))
       .join("");
-  };
+  });
 }
 
 /** Fetches a page's fonts before its styles ask for them. */
@@ -436,7 +536,7 @@ function fontTags(site: Site, output: Rollup.RollupOutput["output"]) {
   for (const one of output)
     if (one.type === "asset")
       for (const name of one.originalFileNames) built.set(name, one.fileName);
-  return (route: RouteFile) => {
+  return memo((route: RouteFile) => {
     const reached = new Set<string>();
     for (const file of filesOf(route)) site.reach(file, reached);
     const fonts = [...site.fonts].flatMap(([css, files]) => (reached.has(css) ? files : []));
@@ -446,15 +546,17 @@ function fontTags(site: Site, output: Rollup.RollupOutput["output"]) {
         return `<link rel="preload" href="/${file}" as="font" type="font/${type}" crossorigin>`;
       })
       .join("");
-  };
+  });
 }
 
 /** Fetches a page when someone is about to open it. The browser does the work. */
 function speculation(routes: RouteFile[], onRequest: Set<string>) {
-  if (routes.filter(({ kind }) => kind === "page").length < 2) return "";
+  const pages = routes.filter(({ kind }) => kind === "page");
+  // A site of one page has nowhere to go, unless its page has many paths.
+  if (pages.length < 2 && !pages[0]?.keys.length) return "";
   const skip = routes
     .filter(({ kind, file }) => kind === "route" && onRequest.has(file))
-    .map(({ path: at }) => ({ not: { href_matches: toGlob(at) } }));
+    .flatMap(({ path: at }) => toGlobs(at).map((glob) => ({ not: { href_matches: glob } })));
   const rules = {
     prefetch: [
       {
@@ -472,6 +574,15 @@ function speculation(routes: RouteFile[], onRequest: Set<string>) {
   return `<script type="speculationrules">${JSON.stringify(rules)}</script>`;
 }
 
+/** What `make` gave for each key, as the pages of one route share it. */
+function memo<K, V>(make: (key: K) => V) {
+  const made = new Map<K, V>();
+  return (key: K) => {
+    if (!made.has(key)) made.set(key, make(key));
+    return made.get(key)!;
+  };
+}
+
 const toFileName = (at: string) => (at === "/" ? "index.html" : `${decodePath(at)}.html`);
 
 /** Hosts decode the whole path before they look for its file. */
@@ -480,7 +591,9 @@ const decodePath = (at: string) =>
     .split("/")
     .map((part) => {
       const text = decodeURIComponent(part);
-      if (text.includes("/")) throw new Error(`tinynext: ${at} has a "/" in one of its params.`);
+      // Each one names a file in the output, which a param mustn't climb out of.
+      if (/[/\\]/.test(text) || text === "." || text === "..")
+        throw new Error(`tinynext: ${at} has "/", "\\", "." or ".." as or in one of its params.`);
       return text;
     })
     .join("/");

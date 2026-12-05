@@ -1,6 +1,7 @@
 {
   "name": "tinynext",
   "version": "0.1.0",
+  "description": "Next.js App Router sites on Preact and Vite, with almost no JavaScript",
   "keywords": [
     "app-router",
     "cloudflare-workers",
@@ -10,13 +11,13 @@
     "static-site",
     "vite-plugin"
   ],
-  "homepage": "https://github.com/app-foundation/tinynext#readme",
-  "bugs": "https://github.com/app-foundation/tinynext/issues",
+  "homepage": "https://github.com/shipmentsh/tinynext#readme",
+  "bugs": "https://github.com/shipmentsh/tinynext/issues",
   "license": "MIT",
-  "author": "App Foundation",
+  "author": "Shipment",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/app-foundation/tinynext.git",
+    "url": "git+https://github.com/shipmentsh/tinynext.git",
     "directory": "packages/tinynext"
   },
   "files": [
@@ -54,29 +55,29 @@
     "prepack": "vp pack && cp ../../README.md ."
   },
   "dependencies": {
-    "@babel/core": "^7",
+    "@babel/core": "^7.29.17",
     "@capsizecss/unpack": "^4.0.1",
     "@preact/preset-vite": "2.10.6",
     "preact-iso": "2.12.2",
     "preact-render-to-string": "6.8.3",
     "preact-root-fragment": "0.3.1",
     "satteri": "^0.11.7",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "takumi-js": "2.22.1",
     "vite-plugin-satteri": "0.3.13"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.5",
-    "@playwright/test": "1.65.1",
+    "@cloudflare/vite-plugin": "2.0.0-rc.9",
+    "@playwright/test": "1.65.2",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-rsc": "0.5.39",
+    "@vitejs/plugin-rsc": "0.5.41",
     "estree-walker": "^3.0.3",
     "magic-string": "^1.4.5",
     "preact": "11.2.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite-plus": "1.9.0"
   },
   "peerDependencies": {
     "@cloudflare/vite-plugin": "^2.0.0-rc.4",

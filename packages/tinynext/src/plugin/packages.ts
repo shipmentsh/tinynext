@@ -9,7 +9,7 @@ import { walkValues } from "./ast.js";
 import type { Node } from "./ast.js";
 import { runtime } from "./site.js";
 import type { Site } from "./site.js";
-import { directiveOf, hash } from "./sources.js";
+import { hash } from "./sources.js";
 
 const PACKAGE = /^(?!next\/|virtual:|node:)[\w@]/;
 const COMPONENT = /^([A-Z]|default$)/;
@@ -23,11 +23,11 @@ const importedName = (node: Node) =>
       : nameOf(node.imported);
 
 /** The members of a namespace that code uses, or null when it uses all of it. */
-function membersOf(program: unknown, name: string) {
+export function membersOf(program: unknown, name: string) {
   const members = new Set<string>();
   let whole = false;
   walkValues(program, (node, parent) => {
-    if (node.type !== "Identifier" || node.name !== name || /^(Im|Ex)portSp/.test(parent!.type))
+    if (node.type !== "Identifier" || node.name !== name || parent!.type.endsWith("Specifier"))
       return;
     const { type, object, property, key, computed, shorthand } = parent!;
     if (type === "MemberExpression" && object === node && !computed) members.add(property.name);
@@ -55,11 +55,11 @@ interface Exports {
 
 function readExports(file: string): Exports {
   const code = fs.readFileSync(file, "utf8");
-  const client = directiveOf(code) === "client";
+  const body = parseSync(file, code).program.body as Node[];
+  const client = hasDirective(body as never, "use client");
   const named = new Map<string, From>();
   const own: string[] = [];
   const all: string[] = [];
-  const body = parseSync(file, code).program.body as Node[];
   const imported = new Map<string, From>();
   for (const node of body)
     if (node.type === "ImportDeclaration")

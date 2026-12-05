@@ -35,6 +35,8 @@ export function workerModules(output: Rollup.RollupOutput["output"]) {
 }
 
 /** What another plugin says about the Worker, in its `api.tinynext.workers`: options of Cloudflare's plugin. */
+type Configure = (config: Config) => Config;
+
 interface Provider {
   api?: { tinynext?: { workers?: Config } };
 }
@@ -51,8 +53,9 @@ export interface Workers {
 
 /** Cloudflare's plugin, told which Worker the site has. */
 export function workers(site: Site): Workers {
-  const own: Config =
+  const user: Config =
     typeof site.options.workers === "object" ? { ...(site.options.workers as Config) } : {};
+  const own: Config = { ...user };
   const ours: Config = {};
   let prerender: Config = {};
   let hasImages = false;
@@ -67,7 +70,7 @@ export function workers(site: Site): Workers {
       );
     });
     const configure = (config: Config) => {
-      const loaded = (own.config as ((config: Config) => Config) | undefined)?.(config) ?? config;
+      const loaded = (own.config as Configure | undefined)?.(config) ?? config;
       const { worker } = loaded;
       hasImages = !!worker.env?.IMAGES;
       hasEntry = !!worker.entrypoint;
@@ -125,11 +128,16 @@ export function workers(site: Site): Workers {
     ],
     options: own,
     async take(plugins) {
-      for (const plugin of await flat(plugins)) {
-        const { config, ...options } = (plugin as Provider).api?.tinynext?.workers ?? {};
-        Object.assign(own, options, config && { config });
-        Object.assign(ours, options);
-      }
+      const given = (await flat(plugins)).flatMap(
+        (plugin) => (plugin as Provider).api?.tinynext?.workers ?? [],
+      );
+      // What the site says itself wins, and its config function runs after theirs.
+      const { config: _, ...options } = Object.assign({}, ...given, user) as Config;
+      const configs = [...given, user].flatMap(({ config }) => config ?? []) as Configure[];
+      Object.assign(own, options, {
+        config: (config: Config) => configs.reduce((done, change) => change(done) ?? done, config),
+      });
+      Object.assign(ours, options);
     },
     worker: () => prerender,
     done: (made) => void (result = made),

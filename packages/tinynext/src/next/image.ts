@@ -1,6 +1,6 @@
 import { h } from "preact";
 import type { ImgHTMLAttributes, ReactElement } from "react";
-import { loader } from "virtual:tinynext/images";
+import { loader, unoptimized } from "virtual:tinynext/images";
 
 import { preload } from "../client/hints.js";
 import { toImg } from "../image.js";
@@ -26,7 +26,7 @@ function make(props: ImageProps) {
   if (
     /^(https?:)?\/\//.test(made.src) &&
     !(props.loader ?? loader) &&
-    !props.unoptimized &&
+    !(props.unoptimized ?? unoptimized) &&
     !isAllowed(made.src)
   )
     throw problem("is of a site that isn't in images.remotePatterns.");

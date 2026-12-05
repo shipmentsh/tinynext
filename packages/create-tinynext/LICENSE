@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 App Foundation
+Copyright (c) 2026 Shipment
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -22,24 +22,20 @@ SOFTWARE.
 
 ---
 
-dist/plugin/index.js includes code from these packages, and types/vite.d.ts is
-from Vite, all under the MIT License above:
+dist/index.mjs includes code from these packages, all under the MIT License
+above:
 
-@vitejs/plugin-rsc (https://github.com/vitejs/vite-plugin-react)
-Copyright (c) 2019-present, Yuxi (Evan) You and Vite contributors
+@clack/prompts and @clack/core (https://github.com/bombshell-dev/clack)
+Copyright (c) 2025-Present Bombshell contributors (https://bomb.sh/team)
 
-magic-string (https://github.com/Rich-Harris/magic-string)
-Copyright 2018 Rich Harris
+sisteransi (https://github.com/terkelg/sisteransi)
+Copyright (c) 2018 Terkel Gjervig Nielsen
 
-estree-walker (https://github.com/Rich-Harris/estree-walker)
-Copyright (c) 2015-20 its contributors
-(https://github.com/Rich-Harris/estree-walker/graphs/contributors)
+fast-string-width (https://github.com/fabiospampinato/fast-string-width)
+Copyright (c) 2024-present Fabio Spampinato
 
-@jridgewell/sourcemap-codec (https://github.com/jridgewell/sourcemaps)
-Copyright 2024 Justin Ridgewell
+fast-string-truncated-width (https://github.com/fabiospampinato/fast-string-truncated-width)
+Copyright (c) 2024-present Fabio Spampinato
 
-Vite (https://github.com/vitejs/vite)
-Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
-
-preact (https://github.com/preactjs/preact)
-Copyright (c) 2015-present Jason Miller
+fast-wrap-ansi (https://github.com/43081j/fast-wrap-ansi)
+Copyright (c) 2025 James Garbutt

@@ -1,20 +1,26 @@
 import type { Action } from "./form.js";
 
-/** The browser's side of a server action: a POST. */
-export function call(id: string, bound: unknown[] = []): Action {
+/** The browser's side of a server action: a POST, with what the server bound it to as it was signed. */
+export function call(id: string, bound?: string, added: unknown[] = []): Action {
   return Object.assign(
     async (...rest: unknown[]) => {
-      const args = [...bound, ...rest];
+      const args = [...added, ...rest];
       const form = args.at(-1);
       const isForm = form instanceof FormData;
-      if (isForm && args.length > 1) form.set("$args", JSON.stringify(args.slice(0, -1)));
+      if (isForm) {
+        if (bound) form.set("$bound", bound);
+        if (args.length > 1) form.set("$args", JSON.stringify(args.slice(0, -1)));
+      }
       const response = await fetch("/_actions/" + id, {
         method: "POST",
-        body: isForm ? form : JSON.stringify(args),
+        body: isForm ? form : JSON.stringify({ bound, args }),
         headers: { "x-action": "1", ...(!isForm && { "content-type": "application/json" }) },
       });
       // A page from before a deploy calls an action that's gone.
-      if (response.status === 410) return location.reload();
+      if (response.status === 410) {
+        location.reload();
+        return new Promise(() => {});
+      }
       if (!response.ok) throw new Error(`Action failed: ${response.status}`);
       const { value, to, reload } = (await response.json()) as {
         value?: unknown;
@@ -31,8 +37,9 @@ export function call(id: string, bound: unknown[] = []): Action {
     },
     {
       $action: id,
-      $args: bound,
-      bind: (_: unknown, ...more: unknown[]) => call(id, [...bound, ...more]),
+      $bound: bound,
+      $args: added,
+      bind: (_: unknown, ...more: unknown[]) => call(id, bound, [...added, ...more]),
     },
   );
 }

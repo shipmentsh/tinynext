@@ -256,6 +256,19 @@ test("error.tsx", async ({ page, dev, errors }) => {
   errors.length = 0;
 });
 
+test("error.tsx shows when a client component fails", async ({ page, errors }) => {
+  await page.goto("/user/1");
+  await page.locator("#break").click();
+  await expect(page.locator("#error")).toHaveText("broke in the browser 0");
+  await page.locator("#error").click();
+  await expect(page.locator("#error")).toHaveText("broke in the browser 1");
+  await expect(page.locator("#user")).toHaveCount(0);
+  // Dev's preact/debug logs it again.
+  const failed = errors.splice(0);
+  expect(failed.length).toBeGreaterThan(0);
+  expect(failed.every((error) => error.includes("broke in the browser"))).toBe(true);
+});
+
 test("files and server-rendered pages under the same path", async ({ page, request }) => {
   const heading = async (path: string, text: string) => {
     await page.goto(path);
@@ -344,6 +357,13 @@ test("what actions refuse", async ({ request, baseURL, dev }) => {
   expect((await post("/_actions/nope/nope", { origin })).status()).toBe(410);
   expect((await post(path.replace(/[^/]+$/, "constructor"), { origin })).status()).toBe(410);
   expect((await post(path, { origin }, "{")).status()).toBe(400);
+  // What the server bound an action to is signed.
+  const bound = /formaction="([^"]+)"/i.exec(html)![1]!.replaceAll("&amp;", "&");
+  expect(bound).toContain("%24bound=");
+  const send = (at: string) =>
+    request.post(at, { headers: { origin }, multipart: {}, maxRedirects: 0 });
+  expect((await send(bound)).status()).toBe(303);
+  expect((await send(bound.replace("red", "rex"))).status()).toBe(410);
   // It's always a 413, but Miniflare often drops it, since the body isn't read. In dev that shows
   // Vite's error overlay in every open page.
   if (dev) return;

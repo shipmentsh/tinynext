@@ -167,7 +167,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
                     groups: [
                       {
                         name: "runtime",
-                        test: /node_modules\/preact\/|tinynext\/dist\/client\/(loader|react|jsx|forms)\.js|preact-root-fragment/,
+                        test: /node_modules\/preact\/|tinynext\/dist\/client\/(loader|wake|jsx)\.js|preact-root-fragment/,
                       },
                     ],
                   },
@@ -193,7 +193,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
     configResolved(resolved) {
       site.root = resolved.root;
       ({ outDir: site.outDir, assetsDir: site.assetsDir } = resolved.environments.client!.build);
-      if (!site.dev) site.routes();
+      if (!site.dev) site.routes(true);
     },
     resolveId: {
       filter: {
@@ -287,7 +287,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
         return modules.filter(({ url, importers }) => importers.size || !url.endsWith("?direct"));
       if (name !== "ssr") return;
       const isNew = type !== "update";
-      const inApp = file.startsWith(normalizePath(findAppDir(site.root)));
+      const inApp = file.startsWith(`${normalizePath(findAppDir(site.root))}/`);
       const isCode = /\.([jt]sx?|mdx)$/.test(file);
       if (isCode ? site.forgetSources() || isNew : isNew && inApp) {
         for (const id of ["app", "env"]) {
@@ -324,8 +324,22 @@ export default function tinynext(options: Options = {}): PluginOption[] {
     },
   };
 
+  // Vite's preload helper is 1 KB on each page that fetches code later. Ours is what tinynext needs.
+  const preload: Plugin = {
+    name: "tinynext:preload",
+    apply: "build",
+    enforce: "pre",
+    applyToEnvironment: ({ name }) => name === "client",
+    load: {
+      filter: { id: /^\0vite\/preload-helper\.js$/ },
+      handler: () =>
+        `export { preload as __vitePreload } from ${JSON.stringify(runtime("client/preload"))};`,
+    },
+  };
+
   return [
     scan,
+    preload,
     core,
     mdx(site),
     images(site),

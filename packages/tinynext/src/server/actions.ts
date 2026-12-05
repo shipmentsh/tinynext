@@ -1,6 +1,7 @@
 import { dev } from "virtual:tinynext/env";
 
-import type { Context } from "./app.js";
+import type { Context } from "./routing.js";
+import { sign, verify } from "./sign.js";
 import { NotFound, Redirect, run, store } from "./store.js";
 
 type Action = (...args: unknown[]) => unknown;
@@ -10,13 +11,14 @@ const MAX_BODY = 1000000;
 /** In dev, the actions of the code that's loaded, by their ids. */
 const loaded = new Map<string, Action>();
 
-/** Marks an action with the id its POST endpoint has, and the arguments it's bound to. */
-const mark = (id: string, action: Action, args: unknown[]): Action =>
+/** Marks an action with the id its POST endpoint has, and the arguments it's bound to, signed. */
+const mark = (id: string, action: Action, bound: unknown[]): Action =>
   Object.assign(action, {
     $action: id,
-    $args: args,
+    $bound: bound.length ? sign(bound) : undefined,
+    $args: [],
     bind: (_: unknown, ...more: unknown[]) =>
-      mark(id, (...rest) => action(...more, ...rest), [...args, ...more]),
+      mark(id, (...rest) => action(...more, ...rest), [...bound, ...more]),
   });
 
 /** What a `"use server"` export is compiled to. */
@@ -30,6 +32,19 @@ export function registerAction(id: string, action: unknown): unknown {
 function isOwn({ headers }: Request, url: URL) {
   const from = headers.get("sec-fetch-site");
   return from ? from === "same-origin" : URL.parse(headers.get("origin") ?? "")?.host === url.host;
+}
+
+/** A form's arguments: those of the button, or of its form, then the form. */
+async function fromForm(request: Request, url: URL) {
+  const form = await request.formData();
+  const field = (name: string) => {
+    const value = url.searchParams.get(name) ?? form.get(name);
+    form.delete(name);
+    return typeof value === "string" ? value : null;
+  };
+  const bound = field("$bound");
+  const added = field("$args");
+  return { bound, args: [...(added ? (JSON.parse(added) as unknown[]) : []), form] };
 }
 
 /** POST /_actions/<file>/<name>: a form, with or without JavaScript, or a call with JSON arguments. */
@@ -52,21 +67,21 @@ export async function handleAction(
     return new Response(null, { status: 410 });
 
   const script = request.headers.get("x-action") === "1";
-  let args: unknown[];
+  let sent: { bound: unknown; args: unknown };
   try {
-    if (request.headers.get("content-type")?.includes("json"))
-      args = (await request.json()) as unknown[];
-    else {
-      const form = await request.formData();
-      // Those of the button, or of its form.
-      const bound = url.searchParams.get("$args") ?? form.get("$args");
-      form.delete("$args");
-      args = [...(typeof bound === "string" ? (JSON.parse(bound) as unknown[]) : []), form];
-    }
-    if (!Array.isArray(args)) throw new TypeError("Arguments must be an array");
+    sent = request.headers.get("content-type")?.includes("json")
+      ? ((await request.json()) as typeof sent)
+      : await fromForm(request, url);
   } catch {
     return new Response(null, { status: 400 });
   }
+  const { bound, args } = sent;
+  if (!Array.isArray(args) || !(bound == null || typeof bound === "string"))
+    return new Response(null, { status: 400 });
+  const signed = bound ? await verify(bound) : [];
+  // Not what this build signed: a page from before a deploy, or changed in the browser.
+  if (!signed) return new Response(null, { status: 410 });
+  args.unshift(...signed);
 
   return run({ request, url, after, writable: true }, async () => {
     const answer = (body: object, location: string | null) => {

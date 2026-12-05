@@ -22,7 +22,14 @@ export default function dynamic<P extends object>(
   return (props: P) => {
     const [Loaded, setLoaded] = useState<ComponentType | null>(null);
     useEffect(() => {
-      void load().then((module) => setLoaded(() => component(module)));
+      // A failed load throws where it renders, for an error boundary to catch.
+      void load().then(
+        (module) => setLoaded(() => component(module)),
+        (error: unknown) =>
+          setLoaded(() => () => {
+            throw error;
+          }),
+      );
     }, []);
     return Loaded ? h(Loaded, props) : loading && h(loading as ComponentType, null);
   };

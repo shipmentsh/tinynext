@@ -6,7 +6,9 @@ import { normalizePath } from "vite";
 import type { Tags } from "../document.js";
 import type { ImageOptions } from "./images.js";
 import type { MdxOptions } from "./mdx.js";
+import type { Budget } from "./report.js";
 import { scanRoutes } from "./routes.js";
+import type { Routes } from "./routes.js";
 import { hash, scanSources } from "./sources.js";
 import type { Sources } from "./sources.js";
 
@@ -23,6 +25,8 @@ export interface Options {
   images?: ImageOptions;
   /** What Sätteri compiles MDX with. */
   mdx?: MdxOptions;
+  /** Gzipped kilobytes of JavaScript and CSS a page may load with itself. The build fails past them. */
+  budget?: Budget;
 }
 
 export interface Island {
@@ -34,7 +38,13 @@ export interface Island {
   source?: string;
   importer?: string;
   from?: { file: string; name: string };
+  /** When it starts, if its file exports `start`. */
+  start?: Start;
 }
+
+/** What a client file can export as `start`. */
+export const STARTS = ["use", "visible", "idle"] as const;
+export type Start = (typeof STARTS)[number];
 
 /** What the plugins know about the site they build. */
 export class Site {
@@ -62,8 +72,16 @@ export class Site {
   shared = new Set<string>();
   /** The paths generateStaticParams lists, by route file. */
   listed = new Map<string, string[]>();
-  flags = { SLOTS: true, ACTIONS: true, TYPES: true, LAZY: false, NAVIGATE: true, IDS: true };
-  /** Client components with a library, which the page's script fetches. */
+  flags = {
+    SLOTS: true,
+    ACTIONS: true,
+    TYPES: true,
+    LAZY: false,
+    NAVIGATE: true,
+    IDS: true,
+    CATCH: true,
+  };
+  /** Client components with a library or a start of their own, which the page's script fetches. */
   lazy = new Set<string>();
   /** Whether images can be asked for that the build doesn't make. */
   resizes = false;
@@ -72,6 +90,7 @@ export class Site {
   /** Whether a package uses what React 19 added. */
   react19 = false;
   #sources: Sources | null = null;
+  #routes: Routes | null = null;
 
   constructor(readonly options: Options) {
     this.workers = !!options.workers;
@@ -95,8 +114,19 @@ export class Site {
     return normalizePath(path.relative(this.root, id.split("?")[0]!));
   }
 
-  routes() {
-    return scanRoutes(this.root);
+  /** The app folder's routes: read again for each request in dev, where files come and go, and once a build. */
+  routes(fresh = false) {
+    if (this.dev) return scanRoutes(this.root);
+    if (fresh) this.#routes = null;
+    return (this.#routes ??= scanRoutes(this.root));
+  }
+
+  /** The client components of error.tsx files, which show when a client component fails. */
+  catchers() {
+    const files = new Set(this.routes().routes.flatMap(({ error }) => (error ? [error.file] : [])));
+    return new Set(
+      [...this.islands.values()].filter(({ file }) => files.has(file)).map(({ id }) => id),
+    );
   }
 
   sources() {

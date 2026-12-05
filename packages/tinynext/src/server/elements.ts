@@ -40,14 +40,19 @@ const isCode = (url: unknown) =>
 function toHtml(type: string, props: Props, parent: Rendering | undefined): Props {
   const { formAction, children } = props;
   if (isAction(formAction)) {
-    const { $action, $args } = formAction;
-    if ($action)
+    const { $action, $bound, $args = [] } = formAction;
+    if ($action) {
+      const sent = new URLSearchParams({
+        ...($bound && { $bound }),
+        ...($args.length && { $args: JSON.stringify($args) }),
+      });
       return {
         ...props,
-        formAction: `/_actions/${$action}?$args=${encodeURIComponent(JSON.stringify($args))}`,
+        formAction: `/_actions/${$action}${sent.size ? `?${sent}` : ""}`,
         formMethod: "post",
         formEncType: "multipart/form-data",
       };
+    }
     if (!inClient(parent))
       throw new Error(`A <${type} formAction> in a server component needs a server action.`);
   }

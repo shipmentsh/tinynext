@@ -6,7 +6,9 @@ export interface Action {
   (...args: unknown[]): unknown;
   /** The server action's id, or none for a function in the browser. */
   $action?: string;
-  /** Its first arguments, sent along by a form without JavaScript. */
+  /** What the server bound it to, signed. */
+  $bound?: string;
+  /** Arguments bound in the browser, sent along by a form without JavaScript. */
   $args?: unknown[];
 }
 
@@ -68,7 +70,7 @@ export const FORM = "$form";
 /** A form whose action, or whose button's, is a function. Without JavaScript it's a normal POST. */
 export function ActionForm({ action, onSubmit, children, ...rest }: ActionFormProps) {
   const [data, setData] = useState<FormData | null>(null);
-  const { $action, $args = [] }: Partial<Action> = isAction(action) ? action : {};
+  const { $action, $bound, $args = [] }: Partial<Action> = isAction(action) ? action : {};
 
   async function submit(event: SubmitEvent) {
     onSubmit?.(event);
@@ -82,6 +84,7 @@ export function ActionForm({ action, onSubmit, children, ...rest }: ActionFormPr
     const form = event.currentTarget as HTMLFormElement;
     const body = new FormData(form, submitter);
     // Those of the form's own action, for when there's no JavaScript.
+    body.delete("$bound");
     body.delete("$args");
     setData(body);
     try {
@@ -108,6 +111,7 @@ export function ActionForm({ action, onSubmit, children, ...rest }: ActionFormPr
     h(
       Status.Provider,
       { value: data },
+      $bound && h("input", { type: "hidden", name: "$bound", value: $bound }),
       $args.length > 0 &&
         h("input", { type: "hidden", name: "$args", value: JSON.stringify($args) }),
       children,
@@ -134,28 +138,27 @@ export function useActionState<S, P = FormData>(
   const [state, setState] = useState<S>(initial);
   const [pending, setPending] = useState(0);
   const latest = useRef<Promise<S>>(Promise.resolve(initial));
+  const current = useRef(action);
+  current.current = action;
 
-  async function next(payload: P) {
-    setPending((count) => count + 1);
-    try {
-      const before = latest.current;
-      const result = before.then((current) => act(() => action(current, payload)));
-      latest.current = result.catch(() => before);
-      setState(await result);
-    } finally {
-      setPending((count) => count - 1);
-    }
-  }
-  function dispatch(payload: P) {
-    const work = next(payload);
+  // One function for the component's life, as React has.
+  const [dispatch] = useState(() => (payload: P) => {
+    const work = (async () => {
+      setPending((count) => count + 1);
+      try {
+        const before = latest.current;
+        const result = before.then((state) => act(() => current.current(state, payload)));
+        latest.current = result.catch(() => before);
+        setState(await result);
+      } finally {
+        setPending((count) => count - 1);
+      }
+    })();
     running?.dispatched.push(work);
-  }
-  const { $action: id, $args = [] } = action as Action;
-  return [
-    state,
-    id ? Object.assign(dispatch, { $action: id, $args: [...$args, state] }) : dispatch,
-    pending > 0,
-  ];
+  });
+  const { $action: id, $bound, $args = [] } = action as Action;
+  if (id) Object.assign(dispatch, { $action: id, $bound, $args: [...$args, state] });
+  return [state, dispatch, pending > 0];
 }
 
 export function useOptimistic<S, U = S>(
@@ -166,7 +169,10 @@ export function useOptimistic<S, U = S>(
   const show = useCallback((value: U) => {
     const own = { value };
     setValues((all) => [...all, own]);
-    running?.undos.push(() => setValues((all) => all.filter((other) => other !== own)));
+    const undo = () => setValues((all) => all.filter((other) => other !== own));
+    // Outside an action, as in React, it's gone once the update is.
+    if (running) running.undos.push(undo);
+    else queueMicrotask(undo);
   }, []);
   return [values.reduce((shown, { value }) => update(shown, value), state), show];
 }

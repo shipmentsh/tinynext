@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test, watchElements } from "./base.ts";
 
@@ -62,7 +62,8 @@ test("images", async ({ page, dev }) => {
   const src = (id: string) => page.locator(id).evaluate((img: HTMLImageElement) => img.currentSrc);
   expect(await src("#first")).toMatch(/\/assets\/photo-[\w-]+\.640\.webp$/);
   expect(await src("#public")).toMatch(/\/assets\/photo-\w+\.384\.webp$/);
-  expect(await src("#fill")).toMatch(/\/assets\/photo-[\w-]+\.256\.webp$/);
+  // Chrome may reuse the larger one #first loaded.
+  expect(await src("#fill")).toMatch(/\/assets\/photo-[\w-]+\.(256|640)\.webp$/);
   expect(await src("#later")).toMatch(/\/assets\/photo-[\w-]+\.48\.webp$/);
   expect(await src("#later-public")).toMatch(/\/photo\.jpg$/);
   await expect(page.locator("link[rel=preload][as=image]")).toHaveCount(1);
@@ -273,8 +274,7 @@ test("next/form", async ({ page }) => {
   await expect(page.locator("#path")).toHaveText("/hooks found no slug");
 });
 
-test("next/dynamic and next/script", async ({ page, dev }) => {
-  const changed = await watchElements(page);
+test("next/dynamic and next/script", async ({ page }) => {
   await page.goto("/hooks");
   await expect(page.locator("#path")).toHaveText("/hooks none no slug");
   const chart = page.locator("#chart");
@@ -288,8 +288,6 @@ test("next/dynamic and next/script", async ({ page, dev }) => {
   await expect(page.locator("body")).toHaveAttribute("data-count", "1");
   await expect(page.locator("body")).toHaveAttribute("data-later", "");
   expect(await page.evaluate(() => (window as unknown as { inline: number }).inline)).toBe(1);
-  void dev;
-  void changed;
 });
 
 test("works without JavaScript", async ({ browser, baseURL, dev }) => {
@@ -373,4 +371,77 @@ test("a client page in a template, and view transitions", async ({ page }) => {
   await page.locator("#count").click();
   await expect(page.locator("#count")).toHaveText("ada 1");
   expect(await title.evaluate((one) => getComputedStyle(one).viewTransitionName)).toBe("title");
+});
+
+/** The page's scripts as it fetches them, and the page with idle callbacks that never come. */
+async function scriptsOf(page: Page, idle = true) {
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    const name = /\/assets\/([a-z]+)-/.exec(request.url())?.[1];
+    if (name) fetched.push(name);
+  });
+  if (!idle) await page.addInitScript(() => (window.requestIdleCallback = () => 0));
+  return fetched;
+}
+
+test("client components that wait start on first use, with Preact fetched then", async ({
+  page,
+  dev,
+}) => {
+  test.skip(dev);
+  const fetched = await scriptsOf(page, false);
+  await page.goto("/waits");
+  await expect(page.locator("#opener")).not.toHaveAttribute("data-started");
+  expect(fetched).not.toContain("runtime");
+  await page.locator("#first").hover();
+  await expect.poll(() => fetched).toContain("runtime");
+  await expect(page.locator("#first")).not.toHaveAttribute("data-started");
+  await page.locator("#first").click();
+  await expect(page.locator("#first")).toHaveText("first 1");
+  await expect(page.locator("#second")).not.toHaveAttribute("data-started");
+  await page.locator("#second").click();
+  await expect(page.locator("#second")).toHaveText("second 1");
+  await page.locator("#opener").click();
+  await expect(page.locator("#note")).toBeVisible();
+});
+
+test("a click before anything is fetched counts", async ({ page, dev }) => {
+  test.skip(dev);
+  await scriptsOf(page, false);
+  await page.route(/\/assets\/rest-/, async (route) => {
+    await page.locator("#first").click();
+    await route.continue();
+  });
+  await page.goto("/waits");
+  await page.locator("#first").focus();
+  await expect(page.locator("#first")).toHaveText("first 1");
+});
+
+test("those that wait are fetched when the page is idle", async ({ page, dev }) => {
+  test.skip(dev);
+  const fetched = await scriptsOf(page);
+  await page.goto("/waits");
+  await expect.poll(() => fetched).toContain("waiting");
+  await expect(page.locator("#first")).not.toHaveAttribute("data-started");
+});
+
+test("without commandfor, what has one starts with the page", async ({ page, dev }) => {
+  test.skip(dev);
+  await scriptsOf(page, false);
+  await page.addInitScript(() => {
+    delete (HTMLButtonElement.prototype as { commandForElement?: unknown }).commandForElement;
+  });
+  await page.goto("/waits");
+  await expect(page.locator("#opener")).toHaveAttribute("data-started", "true");
+  await expect(page.locator("#first")).not.toHaveAttribute("data-started");
+});
+
+test("one that starts when it's seen", async ({ page, dev }) => {
+  test.skip(dev);
+  await page.goto("/seen");
+  const seen = page.locator("#seen");
+  await page.waitForTimeout(300);
+  await expect(seen).not.toHaveAttribute("data-started");
+  await seen.scrollIntoViewIfNeeded();
+  await expect(seen).toHaveAttribute("data-started", "true");
 });

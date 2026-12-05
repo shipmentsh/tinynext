@@ -14,6 +14,7 @@ test.each([
     `import { createPortal } from "react-dom"; export const A = () => createPortal(<p />, document.body);`,
   ],
   ["handlers", `export const A = () => <input onChange={() => {}} />;`],
+  ["props before a radio's type", `export const A = (p) => <input {...p} type="radio" />;`],
   ["a style object of strings", `export const A = () => <p style={{ color: "red" }} />;`],
   [
     "types",
@@ -30,6 +31,8 @@ test.each([
 test.each([
   ["a style object that's computed", `export const A = ({ s }) => <p style={s} />;`],
   ["a style for a component", `export const A = () => <B style={{ width: 1 }} />;`],
+  ["props after a radio's type", `export const A = (p) => <input type="radio" {...p} />;`],
+  ["props on a text input", `export const A = (p) => <input {...p} type="text" />;`],
 ])("%s: needs preact/compat", (_, code) => {
   expect(needs(code)).toBe(true);
 });

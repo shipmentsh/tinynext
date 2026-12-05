@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
+
 import type { ImageFile, Links } from "../server/metadata.js";
 import { imageConfig } from "./images.js";
-import { filesOf, findRootFile, globToRegExp, toGlob } from "./routes.js";
+import { filesOf, findRootFile, globToRegExp, toGlobs } from "./routes.js";
 import type { RouteFile } from "./routes.js";
 import { runtime } from "./site.js";
 import type { Island, Site } from "./site.js";
@@ -16,11 +18,16 @@ export const ids = {
   mdx: PREFIX + "mdx",
   params: PREFIX + "root-params",
   page: (key: string) => `${PREFIX}page/${key}`,
+  /** The rest of a page's script, when its first part only waits. */
+  rest: (key: string) => `${PREFIX}rest/${key}`,
   part: (key: string) => `${PREFIX}part/${key}`,
   library: (source: string) => `${PREFIX}library/${source}`,
 };
 
 const text = JSON.stringify;
+
+/** Signs what server actions are bound to. One for each build, as in Next.js, and each dev server. */
+const KEY = crypto.randomBytes(32).toString("base64");
 
 /** Loads `virtual:tinynext/*`. Everything the runtime knows about a site reaches it this way. */
 export function loadVirtual(site: Site, id: string, environment: string): string | undefined {
@@ -28,7 +35,9 @@ export function loadVirtual(site: Site, id: string, environment: string): string
   const at = (file: string) => text("/" + file);
   /** Whether it's the code that renders every page. */
   const all = site.dev || environment === site.renderer;
-  if (name.startsWith("page/")) return pageCode(site, site.scripts.get(name.slice(5))!);
+  if (name.startsWith("page/"))
+    return pageCode(site, site.scripts.get(name.slice(5))!, name.slice(5));
+  if (name.startsWith("rest/")) return pageCode(site, site.scripts.get(name.slice(5))!);
   if (name.startsWith("library/")) return libraryCode(site, name.slice(8));
   if (name.startsWith("part/"))
     return (
@@ -63,9 +72,11 @@ export default {
           ? `export { env as bindings } from "cloudflare:workers";`
           : `export const bindings = null;`,
         `export const dev = ${site.dev}, workers = ${site.workers}, usesParams = ${all || site.uses.has("useParams")}, resizes = ${site.resizes};`,
+        // Never in the browser's code.
+        `export const key = ${text(environment === "client" ? "" : KEY)};`,
       ].join("\n");
     case "flags":
-      return Object.entries(site.flags)
+      return Object.entries({ ...site.flags, DEV: site.dev })
         .map(([key, on]) => `export const ${key} = ${on};`)
         .join("\n");
     case "images": {
@@ -165,8 +176,8 @@ const libraryCode = (site: Site, source: string) =>
     .map(({ id, from }) => `export { ${from!.name} as C${id} } from ${text(from!.file)};`)
     .join("\n");
 
-/** The browser's entry: the loader with these client components. */
-function pageCode(site: Site, islands: string[]) {
+/** The browser's entry: the loader with these client components. With the script's key, and only client components that wait, it's a smaller script that fetches the rest when it's time. */
+function pageCode(site: Site, islands: string[], key?: string) {
   const all = islands.map((id) => site.islands.get(id)!).filter(Boolean);
   const own = all.filter(({ id }) => !site.lazy.has(id));
   const lazy = all.filter(({ id }) => site.lazy.has(id));
@@ -178,14 +189,32 @@ function pageCode(site: Site, islands: string[]) {
   const { instrumentation } = site.routes();
   const first = instrumentation ? `import ${text("/" + instrumentation)};\n` : "";
   if (!islands.length) return first;
+  if (key && waits(site, islands))
+    return (
+      first +
+      `import { wake } from ${text(runtime("client/wake"))};\nwake(${text(`tinynext:rest/${key}`)});\n`
+    );
+  const starts = Object.fromEntries(lazy.flatMap(({ id, start }) => (start ? [[id, start]] : [])));
   return [
     first + `import { start } from ${text(runtime("client/loader"))};`,
     site.dev ? `import ${text(runtime("client/forms"))};` : "",
     ...own.map((one, i) => `import { ${name(one).split(".")[0]} as C${i} } from ${from(one)};`),
     `start({ ${own.map((one, i) => `${text(one.id)}: ${name(one).replace(/^\w+/, "C" + i)}`).join(", ")} }`,
     lazy.length ? `, { ${lazy.map(load).join(", ")} }` : "",
+    Object.keys(starts).length ? `, ${text(starts)}` : "",
     ");\n",
   ].join("\n");
+}
+
+/** Whether every client component of a page's script waits to be used or for the page to be idle. Its script then has only what fetches the rest. */
+export function waits(site: Site, islands: string[]) {
+  const catchers = site.catchers();
+  const own = islands.filter((id) => !catchers.has(id));
+  return (
+    !site.dev &&
+    own.length > 0 &&
+    own.every((id) => /^(use|idle)$/.test(site.islands.get(id)?.start ?? ""))
+  );
 }
 
 const devTags = `export function tagsFor(route, page) {
@@ -216,7 +245,7 @@ export function findShared(site: Site, files: string[]) {
   site.shared.clear();
   for (const route of site.routes().routes) {
     if (!route.keys.length || !site.dynamic?.has(route.file)) continue;
-    const glob = globToRegExp(toGlob(route.path));
-    if (files.some((file) => glob.test(file))) site.shared.add(route.file);
+    const globs = toGlobs(route.path).map(globToRegExp);
+    if (files.some((file) => globs.some((glob) => glob.test(file)))) site.shared.add(route.file);
   }
 }

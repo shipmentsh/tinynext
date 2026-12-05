@@ -115,12 +115,14 @@ export function requestCookies(header: string | null) {
 }
 
 export class NextRequest extends Request {
+  #cookies: Cookies | undefined;
+
   get nextUrl() {
     return new URL(this.url);
   }
 
   get cookies() {
-    return new Cookies(this.headers.get("cookie"), () => {});
+    return (this.#cookies ??= new Cookies(this.headers.get("cookie"), () => {}));
   }
 }
 

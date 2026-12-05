@@ -84,6 +84,11 @@ export async function inWorkerd(
   });
   await output.writeRootConfig({ root, buildContext: { isPreview: false, mode } });
 
+  // The stand-in entry mustn't outlive the build.
+  const forgetEntry = () =>
+    fs.rmSync(path.join(output.getWorkerDir(root, "default"), "worker.config.json"), {
+      force: true,
+    });
   const server = await preview({
     root,
     mode,
@@ -91,10 +96,18 @@ export async function inWorkerd(
     logLevel: "error",
     appType: "custom",
     preview: { host: "127.0.0.1", port: 0, open: false },
-    plugins: [cloudflare({ ...options, config: undefined })],
+    // No debugger, so builds side by side don't want the same port.
+    plugins: [cloudflare({ ...options, config: undefined, inspectorPort: false })],
+  }).catch((error: unknown) => {
+    forgetEntry();
+    throw error;
   });
   const address = server.httpServer.address();
-  if (!address || typeof address === "string") throw new Error("tinynext: workerd didn't start");
+  if (!address || typeof address === "string") {
+    await server.close();
+    forgetEntry();
+    throw new Error("tinynext: workerd didn't start");
+  }
 
   const ask = async <T>(asked: object): Promise<T> => {
     const response = await fetch(`http://127.0.0.1:${address.port}/`, {
@@ -111,9 +124,7 @@ export async function inWorkerd(
     prerender: (page) => ask<Prerendered>(page),
     async close() {
       await server.close();
-      fs.rmSync(path.join(output.getWorkerDir(root, "default"), "worker.config.json"), {
-        force: true,
-      });
+      forgetEntry();
     },
   };
 }

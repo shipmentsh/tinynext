@@ -29,6 +29,8 @@ export interface Store {
   islands: Set<string>;
   /** Whether one live part is being rendered, so its markers are kept. */
   part: boolean;
+  /** A file's `dynamic` that keeps the page static: the request reads as empty, or stops the build. */
+  dynamic?: "force-static" | "error";
 }
 
 const storage = new AsyncLocalStorage<Store>();
@@ -117,7 +119,10 @@ export class Shared<T> extends Promise<T> {
 }
 
 export function request(what: string) {
-  const { request, reads, caught } = store();
+  const { request, reads, caught, dynamic, url } = store();
+  if (dynamic === "error") throw new Error(`${what} can't be read with dynamic = "error".`);
+  // As in Next.js: no cookies, headers or search.
+  if (dynamic === "force-static") return new Request(new URL(url.pathname, url));
   reads.add(what);
   if (request) return request;
   const error = new ReadsRequest(what);
@@ -152,4 +157,9 @@ export class NotFound extends Error {
   constructor() {
     super("Not found");
   }
+}
+
+/** What after() has, and what that adds. */
+export async function runAll(after: Store["after"]) {
+  while (after.length) await Promise.all(after.splice(0).map((run) => run().catch(console.error)));
 }

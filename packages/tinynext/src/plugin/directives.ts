@@ -9,38 +9,85 @@ import type { Plugin } from "vite";
 import { walkValues } from "./ast.js";
 import type { Node } from "./ast.js";
 import { imageConfig } from "./images.js";
-import { runtime } from "./site.js";
-import type { Site } from "./site.js";
+import { membersOf } from "./packages.js";
+import { runtime, STARTS } from "./site.js";
+import type { Site, Start } from "./site.js";
 import { hash } from "./sources.js";
 
 const JS = /\.[cm]?[jt]sx?(?:$|\?)/;
-const blank = (code: string) =>
-  code.replace(/(["'])use (client|server)\1;?/, (text) => " ".repeat(text.length));
 
-const BROWSER = new RegExp(
-  [
-    /\buse[A-Z]|\b(on[A-Z]\w*|ref)["']?:|\bclass |\bimport\(|^export .* from/,
-    // A form's function.
-    /\b(action|formAction)["']?:\s*(?!["'`])/,
-    /\b(window|self|globalThis|document|location|history|navigator|screen|localStorage|sessionStorage)\b/,
-    /\b(matchMedia|customElements|addEventListener|dispatchEvent|fetch|crypto|performance|console)\b/,
-    /\b(set(Timeout|Interval)|queueMicrotask|request(AnimationFrame|IdleCallback)|\w+Observer)\b/,
-    /\b(createContext|Date|Math|Intl)\b/,
+/** The code without its "use client" or "use server", which the transforms add back their own way. */
+function blank(code: string, body: Node[]) {
+  const node = body.find(({ directive }) => /^use (client|server)$/.test(directive ?? ""));
+  if (!node) return code;
+  return code.slice(0, node.start) + " ".repeat(node.end - node.start) + code.slice(node.end);
+}
+
+/** Names that only mean something in the browser, or once it runs: hooks, globals and clocks. */
+const BROWSER_NAMES = new RegExp(
+  `^(${[
+    /use(?!Id$)[A-Z]\w*/,
+    /window|self|globalThis|document|location|history|navigator|screen|localStorage|sessionStorage/,
+    /matchMedia|customElements|addEventListener|dispatchEvent|fetch|crypto|performance|console/,
+    /set(Timeout|Interval)|queueMicrotask|request(AnimationFrame|IdleCallback)|\w+Observer/,
+    /createContext|Date|Math|Intl/,
   ]
     .map(({ source }) => source)
-    .join("|"),
-  "m",
+    .join("|")})$`,
 );
+const HANDLER = /^(on[A-Z]\w*|ref)$/;
+// A form's function, which isn't a URL.
+const FORM_ACTION = /^(action|formAction)$/;
+
+/** Whether code does something in the browser. Its strings and comments don't count. */
+function usesBrowser(program: unknown) {
+  let found = false;
+  walkValues(program, (node) => {
+    const { type, key, computed, value } = node;
+    const name = type === "Property" && !computed ? String(key.name ?? key.value) : "";
+    found ||=
+      (type === "Identifier" && BROWSER_NAMES.test(node.name)) ||
+      HANDLER.test(name) ||
+      (FORM_ACTION.test(name) &&
+        value.type !== "TemplateLiteral" &&
+        typeof value.value !== "string") ||
+      /^(Class(Declaration|Expression)|ImportExpression|ExportAllDeclaration)$/.test(type) ||
+      (type === "ExportNamedDeclaration" && !!node.source);
+  });
+  return found;
+}
+
 const PLAIN = /^(preact\/jsx-runtime|next\/(link|image)|.*\.(css|svg|png|jpe?g|gif|webp|avif))$/;
 
+const HOOKS = /^(react|preact\/(hooks|compat))$/;
+
+/** Whether an import of React's hooks brings only useId, which gives the same ids on the server. */
+const onlyUseId = (node: Node, program: unknown) =>
+  HOOKS.test(node.source.value) &&
+  (node.specifiers as Node[]).every(({ type, imported, local }) =>
+    type === "ImportSpecifier"
+      ? imported.name === "useId"
+      : [...(membersOf(program, local.name) ?? ["*"])].every((member) => member === "useId"),
+  );
+
 /** Whether a "use client" file has nothing for the browser to do. It's then left as HTML. */
-const isPlain = (code: string, body: Node[]) =>
-  !BROWSER.test(code) &&
-  body.every((node) =>
+const isPlain = (program: { body: Node[] }) =>
+  !usesBrowser(program) &&
+  program.body.every((node) =>
     node.type === "ImportDeclaration"
-      ? PLAIN.test(node.source.value)
+      ? PLAIN.test(node.source.value) || onlyUseId(node, program)
       : node.type !== "ExpressionStatement" || node.directive,
   );
+
+/** What a client file exports as `start`, which only a string can be. */
+function startOf(body: Node[]): string | null | undefined {
+  for (const node of body) {
+    if (node.type !== "ExportNamedDeclaration" || node.declaration?.type !== "VariableDeclaration")
+      continue;
+    for (const { id, init } of node.declaration.declarations as Node[])
+      if (id.name === "start") return typeof init?.value === "string" ? init.value : null;
+  }
+}
 
 /** The directives in a file's functions. */
 function directivesIn(program: unknown) {
@@ -69,6 +116,8 @@ export function directives(site: Site): Plugin {
         const server = site.isServer(this.environment.name);
         const body = ast.body as Parameters<typeof hasDirective>[0];
         const inside = directivesIn(ast);
+        if ([...inside].some((one) => one.startsWith("use cache")))
+          this.error(`${file}: "use cache" isn't supported.`);
         const rejectExportAll = (directive: string) => {
           if ((body as Node[]).some(({ type }) => type === "ExportAllDeclaration"))
             this.error(`${file}: a "${directive}" file can't have export *. Export each name.`);
@@ -77,12 +126,20 @@ export function directives(site: Site): Plugin {
         if (hasDirective(body, "use client")) {
           if (inside.has("use server"))
             this.error(`${file}: a "use client" file can't have "use server". Import the action.`);
-          if (!server || (!site.dev && isPlain(code, body as never))) return;
+          if (!server || (!site.dev && isPlain(ast as never))) return;
           rejectExportAll("use client");
-          const { output } = transformWrapExport(blank(code), ast as never, {
+          const start = startOf(body as never);
+          if (start !== undefined && !STARTS.includes(start as Start))
+            this.error(`${file}: start is "use", "visible" or "idle".`);
+          const { output } = transformWrapExport(blank(code, body as never), ast as never, {
             filter: (name) => /^[A-Z]/.test(name) || name === "default",
             runtime(value, name) {
-              const island = { id: hash(`${file}#${name}`), file, name };
+              const island = {
+                id: hash(`${file}#${name}`),
+                file,
+                name,
+                ...(start && { start: start as Start }),
+              };
               site.islands.set(island.id, island);
               return `$$island("${island.id}", ${JSON.stringify(name === "default" ? nameOf(file) : name)}, ${value})`;
             },
@@ -105,7 +162,7 @@ export function directives(site: Site): Plugin {
           rejectExportAll("use server");
           if (server) {
             site.actions.add(file);
-            const { output } = transformWrapExport(blank(code), ast as never, {
+            const { output } = transformWrapExport(blank(code, body as never), ast as never, {
               rejectNonAsyncFunction: true,
               runtime: (value, name) => `$$action(${action(name)}, ${value})`,
             });
@@ -132,7 +189,7 @@ export function directives(site: Site): Plugin {
             runtime: (value, name, { bindVars }) => {
               if (bindVars.length)
                 this.error(
-                  `${file}: a server action uses ${bindVars.join(", ")} from the function around it, which the browser would have to send. Pass it with bind.`,
+                  `${file}: a server action uses ${bindVars.join(", ")} from the function around it, which tinynext doesn't send. Pass it with bind: it's signed, so the browser can't change it, but it's in the page.`,
                 );
               return `$$action(${action(name)}, ${value})`;
             },
@@ -147,8 +204,6 @@ export function directives(site: Site): Plugin {
             return { code: output.toString(), map: output.generateMap({ hires: true }) };
           }
         }
-        if ([...inside].some((one) => one.startsWith("use cache")))
-          this.error(`${file}: "use cache" isn't supported.`);
       },
     },
   };

@@ -11,7 +11,8 @@ const INLINE = /(?:^|[{;])\s*(["'])use server\1/m;
 const IMPORTED =
   /\b(?:import\s+(?!type\b)|export\s+(?=[*{]))([^"';]+?)\s+from\s*["']([\w@][^"']*)/g;
 const CODE = /\.([jt]sx?|mdx)$/;
-const BLUR = /\bblur(DataURL)?\b/;
+// placeholder="blur" however it's written, and not CSS's blur or an element's blur().
+const BLUR = /(["'`])blur\1|\bblurDataURL\b/;
 
 /** What a file starts with. */
 export const directiveOf = (code: string) => DIRECTIVE.exec(code)?.[3] as Directive | undefined;

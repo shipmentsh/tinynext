@@ -5,12 +5,13 @@ import { read, store } from "../server/store.js";
 
 export { NextRequest } from "../server/request.js";
 
-export class NextResponse extends Response {
+// The JSON it holds, which only types read, as in Next.
+export class NextResponse<_Body = unknown> extends Response {
   readonly cookies = new Cookies(null, (cookie) => this.headers.append("set-cookie", cookie));
 
-  static override json(body: unknown, init?: ResponseInit) {
+  static override json<Body>(body: Body, init?: ResponseInit) {
     const made = Response.json(body, init);
-    return new NextResponse(made.body, made);
+    return new NextResponse<Body>(made.body, made);
   }
 
   static override redirect(url: string | URL, init: number | ResponseInit = 307) {

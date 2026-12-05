@@ -17,7 +17,7 @@ export const mark = (text: string) => jsxTemplate([`<!--${text}-->`]);
 
 type Props = Record<string, unknown>;
 
-/** What a client component has, and the props another one cloned it with. */
+/** What a client component has: its id. And the props another one cloned it with. */
 const CLIENT = "$client";
 const ADDED = "$added";
 
@@ -101,8 +101,8 @@ export function island(id: string, name: string, component: unknown) {
       if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value))
         return [value, value];
       if (typeof value === "function" && "$action" in value) {
-        const { $action, $args } = value as Action;
-        return [{ $a: $action, $b: $args?.length ? $args : undefined }, value];
+        const { $action, $bound, $args } = value as Action;
+        return [{ $a: $action, $b: $bound, $e: $args?.length ? $args : undefined }, value];
       }
       function typed(type: string, inner: unknown, make: (real: any) => unknown) {
         const [sent, real] = send(inner, at);
@@ -166,6 +166,10 @@ export function island(id: string, name: string, component: unknown) {
   // What other client components read from it, such as Tabs.Panel.
   Object.setPrototypeOf(Island, Component);
   Island.displayName = name;
-  Object.assign(Island, { [CLIENT]: true });
+  Object.assign(Island, { [CLIENT]: id });
   return Island;
 }
+
+/** A client component's id, or undefined for a server component. */
+export const clientOf = (component: unknown) =>
+  (component as Record<string, string | undefined> | undefined)?.[CLIENT];

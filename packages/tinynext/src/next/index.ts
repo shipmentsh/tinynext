@@ -97,7 +97,10 @@ export interface Robots {
   googleBot?: string | Omit<Robots, "googleBot">;
 }
 
-export interface Metadata {
+// Each can be null, which drops what the files above set.
+export type Metadata = { [Key in keyof MetadataFields]?: MetadataFields[Key] | null };
+
+interface MetadataFields {
   metadataBase?: URL;
   title?: string | { default?: string; template?: string; absolute?: string };
   description?: string;

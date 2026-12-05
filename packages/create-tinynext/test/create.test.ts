@@ -13,12 +13,12 @@ const made = fs.mkdtempSync(path.join(os.tmpdir(), "create-tinynext-"));
 const packages = path.join(import.meta.dirname, "../node_modules");
 const bin = path.join(packages, ".bin");
 
-const run = (command: string, args: string[], cwd: string) => {
+const run = (command: string, args: string[], cwd: string, agent?: string) => {
   const { status, stdout, stderr } = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
-    // Vitest's own would build it for development.
-    env: { ...process.env, NODE_ENV: undefined },
+    // Vitest's own would build it for development, and the manager that runs the tests isn't the one asked about.
+    env: { ...process.env, NODE_ENV: undefined, npm_config_user_agent: agent },
   });
   return { status, output: stdout + stderr };
 };
@@ -101,6 +101,15 @@ it("makes a site in a folder that only has a repository", () => {
   fs.mkdirSync(path.join(made, "My.Repo/.git"), { recursive: true });
   expect(create("My.Repo", "--no-install").status).toBe(0);
   expect(JSON.parse(read("My.Repo/package.json")).name).toBe("my-repo");
+});
+
+it("gives commands for the package manager it was run with", () => {
+  const index = path.join(import.meta.dirname, "../src/index.ts");
+  const created = run(process.execPath, [index, "with-bun", "--no-install"], made, "bun/1.4.5");
+  expect(created.output).toContain("bun dev");
+  const agents = read("with-bun/AGENTS.md");
+  expect(agents).toContain("`bun run build`, then `bun preview`");
+  expect(agents).not.toContain("npm");
 });
 
 it("says how it's used", () => {

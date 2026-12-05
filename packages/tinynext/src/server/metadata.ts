@@ -1,5 +1,5 @@
 import { escapeHtml } from "../document.js";
-import type { Metadata, MetadataRoute, ResolvedMetadata, Robots, Viewport } from "../next/index.js";
+import type { Metadata, ResolvedMetadata, Robots, Viewport } from "../next/index.js";
 
 export interface MetadataModule {
   metadata?: Metadata;
@@ -42,7 +42,7 @@ export interface ImageModule {
 type Attributes = Record<string, unknown>;
 type Address = string | URL | null | undefined;
 
-const many = <T>(value: T | T[] | null | undefined): T[] =>
+export const many = <T>(value: T | T[] | null | undefined): T[] =>
   value == null ? [] : Array.isArray(value) ? value : [value];
 
 const asObject = (item: unknown) =>
@@ -88,36 +88,56 @@ const OG_BASICS =
   /^(siteName|locale|alternateLocale|determiner|countryName|ttl|emails|phoneNumbers|faxNumbers)$/;
 const OG_DONE = /^(title|description|url|images|videos|audio|type)$/;
 
-/** Later files win, field by field; a title template reaches the files below it, as in Next.js. */
-async function merge(modules: MetadataModule[], props: object, leaf: number) {
-  const metadata: Metadata = {};
-  const withImages = <T extends { images?: unknown }>(one: T | undefined) =>
-    one ? { ...one, ...(one.images != null && { images: many(one.images).map(asObject) }) } : null;
-  const viewport: Viewport = { width: "device-width", initialScale: 1 };
-  let title: string | undefined;
-  let last: Metadata = {};
-  let template: string | undefined;
+interface Merged {
+  metadata: Metadata;
+  title?: string;
+  template?: string;
+  /** The page's own, or the last file's. */
+  last: Metadata;
+}
+
+const withImages = <T extends { images?: unknown }>(one: T | null | undefined) =>
+  one ? { ...one, ...(one.images != null && { images: many(one.images).map(asObject) }) } : null;
+
+/** What generateMetadata gets as its parent. */
+const resolved = ({ metadata, title, template }: Merged) =>
+  ({
+    ...metadata,
+    title: title == null ? null : { absolute: title, template: template ?? null },
+    openGraph: withImages(metadata.openGraph),
+    twitter: withImages(metadata.twitter),
+  }) as ResolvedMetadata;
+
+/** One file's metadata over those above it. */
+function add({ metadata, title, template }: Merged, own: Metadata, below: boolean): Merged {
   const inTemplate = (text: string) => template?.replace("%s", () => text) ?? text;
-  for (const [i, module] of modules.entries()) {
-    const parent = Promise.resolve({
-      ...metadata,
-      title: title == null ? null : { absolute: title, template: template ?? null },
-      openGraph: withImages(metadata.openGraph),
-      twitter: withImages(metadata.twitter),
-    } as ResolvedMetadata);
-    const own = (await module.generateMetadata?.(props, parent)) ?? module.metadata ?? {};
-    Object.assign(metadata, own);
-    last = own;
-    Object.assign(viewport, (await module.generateViewport?.(props)) ?? module.viewport);
-    if (typeof own.title === "string") title = inTemplate(own.title);
-    else if (own.title) {
-      const { absolute, default: fallback } = own.title;
-      title = absolute ?? (fallback && inTemplate(fallback)) ?? title;
-      // Not for the page in the same folder.
-      if (i !== leaf) template = own.title.template ?? template;
-    }
+  if (typeof own.title === "string") title = inTemplate(own.title);
+  else if (own.title) {
+    const { absolute, default: fallback } = own.title;
+    title = absolute ?? (fallback && inTemplate(fallback)) ?? title;
   }
-  return { metadata, viewport, title, last };
+  // A folder's title starts its own template, or none, for the files below it.
+  if (below && own.title != null)
+    template = typeof own.title === "string" ? undefined : (own.title.template ?? undefined);
+  return { metadata: { ...metadata, ...own }, title, template, last: own };
+}
+
+/** Later files win, field by field; a title template reaches the files below it, as in Next.js. Each file's starts at once, and waits for those above it only when it reads its parent. */
+async function merge(modules: MetadataModule[], props: object, leaf: number) {
+  let above = Promise.resolve<Merged>({ metadata: {}, last: {} });
+  for (const [i, module] of modules.entries()) {
+    const parent = above.then(resolved);
+    parent.catch(() => {});
+    const own = (async () =>
+      (await module.generateMetadata?.(props, parent)) ?? module.metadata ?? {})();
+    above = Promise.all([above, own]).then(([merged, mine]) => add(merged, mine, i !== leaf));
+  }
+  const [merged, ...viewports] = await Promise.all([
+    above,
+    ...modules.map(async (module) => (await module.generateViewport?.(props)) ?? module.viewport),
+  ]);
+  const viewport: Viewport = { width: "device-width", initialScale: 1 };
+  return { ...merged, viewport: Object.assign(viewport, ...viewports) as Viewport };
 }
 
 function robots(value: Robots | string) {
@@ -150,8 +170,11 @@ export async function head(
     return new URL(joined, base).href.replace(/(?<=\w)\/$/, "");
   };
   // An image file is used unless the page itself names another.
-  const withFile = <T extends { images?: unknown }>(files?: ImageFile[], all?: T, own?: T) =>
-    files && !own?.images ? { ...all!, images: files } : all;
+  const withFile = <T extends { images?: unknown }>(
+    files?: ImageFile[],
+    all?: T | null,
+    own?: T | null,
+  ) => (files && !own?.images ? { ...all!, images: files } : all);
   const og = withFile(links.openGraph, m.openGraph, last.openGraph);
   const tw = withFile(links.twitter, m.twitter, last.twitter);
   const ogImages = many<unknown>(og?.images);
@@ -334,63 +357,3 @@ export async function head(
     links.head,
   ].join("");
 }
-
-const date = (value: string | Date) => (value instanceof Date ? value.toISOString() : value);
-
-/** What sitemap.ts, robots.ts and manifest.ts return, as the file they stand for. */
-export const metadataFiles: Record<string, { type: string; write: (value: unknown) => string }> = {
-  "sitemap.xml": {
-    type: "application/xml",
-    write: (value) => {
-      const entries = value as MetadataRoute.Sitemap;
-      const languages = entries.some((entry) => entry.alternates?.languages);
-      const images = entries.some((entry) => entry.images);
-      return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${languages ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : ""}${images ? ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"' : ""}>
-${entries
-  .map((entry) =>
-    [
-      `<url><loc>${escapeHtml(entry.url)}</loc>`,
-      ...Object.entries(entry.alternates?.languages ?? {}).map(([hreflang, href]) =>
-        tag("xhtml:link", { rel: "alternate", hreflang, href }).replace(/>$/, "/>"),
-      ),
-      ...many(entry.images).map(
-        (src) => `<image:image><image:loc>${escapeHtml(src)}</image:loc></image:image>`,
-      ),
-      entry.lastModified ? `<lastmod>${date(entry.lastModified)}</lastmod>` : "",
-      entry.changeFrequency ? `<changefreq>${entry.changeFrequency}</changefreq>` : "",
-      entry.priority === undefined ? "" : `<priority>${entry.priority}</priority>`,
-      "</url>",
-    ].join(""),
-  )
-  .join("\n")}
-</urlset>
-`;
-    },
-  },
-  "robots.txt": {
-    type: "text/plain",
-    write: (value) => {
-      const { rules, sitemap, host } = value as MetadataRoute.Robots;
-      const blocks = many(rules).map((rule) =>
-        [
-          ...(rule.userAgent === undefined ? ["*"] : many(rule.userAgent)).map(
-            (agent) => `User-Agent: ${agent}`,
-          ),
-          ...many(rule.allow).map((path) => `Allow: ${path}`),
-          ...many(rule.disallow).map((path) => `Disallow: ${path}`),
-          ...(rule.crawlDelay === undefined ? [] : [`Crawl-delay: ${rule.crawlDelay}`]),
-        ].join("\n"),
-      );
-      const rest = [
-        ...(host ? [`Host: ${host}`] : []),
-        ...many(sitemap).map((href) => `Sitemap: ${href}`),
-      ];
-      return [...blocks, ...(rest.length ? [rest.join("\n")] : [])].join("\n\n") + "\n";
-    },
-  },
-  "manifest.webmanifest": {
-    type: "application/manifest+json",
-    write: (value) => JSON.stringify(value),
-  },
-};

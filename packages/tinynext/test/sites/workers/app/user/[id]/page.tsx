@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
+import { Breaks } from "../../../components/breaks";
 import { Counter } from "../../../components/counter";
 
 type Props = { params: Promise<{ id: string }> };
@@ -18,6 +19,7 @@ export default async function Page({ params }: Props) {
     <main>
       <p id="user">user {id}</p>
       <Counter label="server" start={7} />
+      <Breaks />
     </main>
   );
 }

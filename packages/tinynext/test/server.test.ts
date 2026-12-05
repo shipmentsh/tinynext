@@ -1,8 +1,11 @@
 import { expect, test } from "vite-plus/test";
 
 import { escapeHtml, toJson } from "../src/document.ts";
-import { head, metadataFiles } from "../src/server/metadata.ts";
+import { revalidatePath } from "../src/next/cache.ts";
+import { metadataFiles } from "../src/server/metadata-files.ts";
+import { head } from "../src/server/metadata.ts";
 import { Cookies, parseCookies } from "../src/server/request.ts";
+import { run } from "../src/server/store.ts";
 
 test("cookies", () => {
   expect([...parseCookies("a=1; b=x%20y;c=%zz; =no; d")]).toEqual([
@@ -118,4 +121,60 @@ test("sitemap, robots and manifest", () => {
     /User-Agent: \*\nDisallow: \/a\nDisallow: \/b/i,
   );
   expect(JSON.parse(write("manifest.webmanifest", { name: "X" }))).toEqual({ name: "X" });
+});
+
+test("revalidatePath only names the page that called the action", () => {
+  const from = (page: string, fn: () => void) =>
+    run(
+      {
+        request: new Request("https://site.test/_actions/a/b", {
+          headers: { referer: `https://site.test${page}` },
+        }),
+        url: new URL("https://site.test/_actions/a/b"),
+      },
+      fn,
+    );
+  for (const [page, path, type] of [
+    ["/contact", "/contact"],
+    ["/blog/h%C3%A9", "/blog/hé"],
+    ["/blog/hello", "/blog/[slug]", "page"],
+    ["/cart", "/(shop)/cart"],
+    ["/docs/a/b", "/docs/[...rest]"],
+    ["/docs/a/b", "/docs", "layout"],
+    ["/anything", "/", "layout"],
+  ] as const)
+    from(page, () => revalidatePath(path, type));
+  for (const [page, path] of [
+    ["/contact", "/about"],
+    ["/docs/a", "/docs"],
+    ["/blog", "/blog/[slug]"],
+  ] as const)
+    expect(() => from(page, () => revalidatePath(path))).toThrow("names another page");
+  expect(() =>
+    run({ request: null, url: new URL("https://site.test/") }, () => revalidatePath("/")),
+  ).toThrow("only works in a server action");
+});
+
+test("each file's metadata starts at once, and gets those above it as its parent", async () => {
+  const started: string[] = [];
+  let open = () => {};
+  const layout = {
+    async generateMetadata() {
+      started.push("layout");
+      await new Promise<void>((done) => (open = done));
+      return { title: { template: "%s | Site", default: "Site" } };
+    },
+  };
+  const page = {
+    async generateMetadata(_: object, parent: Promise<object>) {
+      started.push("page");
+      const { title } = (await parent) as { title: { template: string } };
+      return { title: `Post in ${title.template}` };
+    },
+  };
+  const made = head([layout, page], {}, { path: "/", leaf: 1, head: "" });
+  await new Promise((done) => setTimeout(done));
+  expect(started).toEqual(["layout", "page"]);
+  open();
+  expect(await made).toContain("<title>Post in %s | Site | Site</title>");
 });

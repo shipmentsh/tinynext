@@ -109,11 +109,16 @@ function clean(html: string, live: string[]) {
   });
 }
 
-export async function renderPage(tree: VNode, head: string, status: number): Promise<Rendered> {
+export async function renderPage(
+  tree: VNode,
+  tags: string | Promise<string>,
+  status: number,
+): Promise<Rendered> {
   const current = store();
   // A component above the page, so an error in an async component reaches the caller.
   const Page = () => tree;
   const { rest, title } = takeHead(await renderToStringAsync(h(Page, null)), current.hints);
+  const head = await tags;
   const html = nameTransitions(name(rest));
   const live = [...html.matchAll(LIVE)].map(([, id]) => id!);
   // One in a client component isn't a live part.

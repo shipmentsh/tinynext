@@ -44,7 +44,11 @@ test("a click before a part starts, and a script that fails once", async ({
   });
   await page.goto("/parts");
   await expect(page.locator("#above-popup")).toHaveText("above");
-  await expect(page.locator("html")).toHaveAttribute("data-dialogs", / last$/);
+  // Those used start before the one waiting its turn.
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-dialogs",
+    /^ (above last|last above) below$/,
+  );
   await expect(page.locator("#last-popover")).toBeVisible();
   expect(errors.splice(0)).toEqual([expect.stringContaining("ERR_FAILED")]);
 });

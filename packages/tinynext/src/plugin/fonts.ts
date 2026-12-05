@@ -172,7 +172,8 @@ export function fonts(site: Site): Plugin {
             let font = name === null ? undefined : made.get(key);
             if (!font) {
               font = make(name, source, options, id.split("?")[0]!, (why) => this.warn(why));
-              made.set(key, font);
+              // A local font's files are where this file is, so another file can't share it.
+              if (name !== null) made.set(key, font);
             }
             const {
               value,
@@ -344,7 +345,7 @@ async function google(
     const sheet = await download(url, path.join(dir, `google-${hash(url)}.css`));
     const subsets = new Set<string>();
     const rules = [...fs.readFileSync(sheet, "utf8").matchAll(FACE)];
-    font.faces = await Promise.all(
+    const files = await Promise.all(
       rules.map(async ([, subset = "", rule = ""]) => {
         const from = FONT_URL.exec(rule)![1]!;
         const stem = [slug, subset, hash(from)].join("-").replace(/[^\w-]/g, "");
@@ -352,10 +353,15 @@ async function google(
         subsets.add(subset);
         if (options.subsets?.includes(subset) && !font.preload.includes(file))
           font.preload.push(file);
-        if (subset === "latin" || !font.measured) font.measured = file;
-        return rule.replace(FONT_URL, urlFrom(dir, file));
+        return { subset, rule, file };
       }),
     );
+    font.faces = files.map(({ rule, file }) => rule.replace(FONT_URL, urlFrom(dir, file)));
+    const latin = files.filter(({ subset }) => subset === "latin");
+    font.measured = nearest(latin.length ? latin : files, ({ rule }) => ({
+      weight: /font-weight:\s*([^;]+)/.exec(rule)?.[1],
+      style: /font-style:\s*([^;]+)/.exec(rule)?.[1],
+    }))?.file;
     const wrong = options.subsets?.find((one) => !subsets.has(one));
     if (wrong)
       throw new TypeError(`there's no subset "${wrong}", only ${[...subsets].join(", ")}.`);
@@ -397,24 +403,34 @@ function local(name: string, options: Options, dir: string, from: string): Font 
       "}",
     ].join("");
   });
-  // The one that text is most likely in.
-  const distance = ({ weight = "400", style = "normal" }: Source) => {
-    const [from = 400, to = from] = weight
-      .split(" ")
-      .map((one) => Number({ normal: 400, bold: 700 }[one] ?? one));
-    return (style === "normal" ? 0 : 1000) + (from <= 400 && to >= 400 ? 0 : Math.abs(from - 400));
-  };
-  const nearest = [...sources.keys()].sort((a, b) => distance(sources[a]!) - distance(sources[b]!));
   return {
     family: isFamily?.value.replace(/^["']|["']$/g, "") ?? family,
     faces,
     preload: files,
-    measured: files[nearest[0]!]!,
+    measured: files[sources.indexOf(nearest(sources, (one) => one)!)]!,
     similar: options.adjustFontFallback === "Times New Roman" ? "Times New Roman" : "Arial",
     weights: sources.length === 1 ? list(sources[0]!.weight) : [],
     styles: sources.length === 1 ? list(sources[0]!.style) : [],
   };
 }
+
+/** How far a face is from the one that text is most likely in: 400 and not italic. */
+function distance({ weight = "400", style = "normal" }: { weight?: string; style?: string }) {
+  const [from = 400, to = from] = weight
+    .trim()
+    .split(/\s+/)
+    .map((one) => Number({ normal: 400, bold: 700 }[one] ?? one));
+  return (
+    (style.trim() === "normal" ? 0 : 1000) + (from <= 400 && to >= 400 ? 0 : Math.abs(from - 400))
+  );
+}
+
+/** The face its fallback is measured by, the first of the nearest so the same one each build. */
+const nearest = <T>(faces: T[], of: (face: T) => { weight?: string; style?: string }) =>
+  faces.reduce<T | undefined>(
+    (best, face) => (best === undefined || distance(of(face)) < distance(of(best)) ? face : best),
+    undefined,
+  );
 
 /** A font the computer has, with the space of one that's still on its way. */
 async function fallbackFace(family: string, file: string, similar: keyof typeof SIMILAR) {

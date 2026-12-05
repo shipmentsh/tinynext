@@ -26,7 +26,8 @@ async function findCss(server: ViteDevServer, files: string[]) {
     if (!module || seen.has(module)) return;
     seen.add(module);
     const url = module.url.split("?")[0]!;
-    if (STYLES.test(url)) found.add(url);
+    // Vite inlines a stylesheet's @imports into it.
+    if (STYLES.test(url)) return void found.add(url);
     for (const next of module.importedModules) visit(next);
   };
   for (const file of files) visit(await graph.getModuleByUrl("/" + file));
@@ -87,7 +88,7 @@ async function send(response: ServerResponse, from: Response) {
   response.statusCode = from.status;
   response.setHeaders(from.headers);
   // The browser may have left.
-  if (response.destroyed) return;
+  if (response.destroyed) return await from.body?.cancel();
   if (from.body) await pipeline(Readable.fromWeb(from.body as never), response);
   else response.end();
 }

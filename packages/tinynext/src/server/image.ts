@@ -1,7 +1,7 @@
 import { bindings } from "virtual:tinynext/env";
 import { deviceSizes, formats, imageSizes, patterns, qualities } from "virtual:tinynext/images";
 
-import type { Context } from "./app.js";
+import type { Context } from "./routing.js";
 
 const sizes = [...imageSizes, ...deviceSizes];
 const allowed = patterns.map((source) => new RegExp(source));
@@ -41,7 +41,9 @@ export async function resize({ request, url, after }: Context): Promise<Response
     return kept;
   }
   try {
-    const from = file ?? (await fetch(at, { signal: AbortSignal.timeout(TIMEOUT) }));
+    // Not where an allowed site redirects to, which could be any site.
+    const from =
+      file ?? (await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(TIMEOUT) }));
     if (!from.ok || !from.body || !/^image\/(?!svg)/.test(from.headers.get("content-type") ?? ""))
       return original;
     const made = await bindings.IMAGES.input(from.body)

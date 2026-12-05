@@ -5,6 +5,12 @@ import path from "node:path";
 export const manager =
   /^(npm|pnpm|yarn|bun)\//.exec(process.env.npm_config_user_agent ?? "")?.[1] ?? "npm";
 
+/** The shortest way to run a script: npm needs `run`, and bun has its own build and test. */
+export const script = (name: string) =>
+  manager === "npm" || (manager === "bun" && ["build", "test"].includes(name))
+    ? `${manager} run ${name}`
+    : `${manager} ${name}`;
+
 /** Runs the install in `dir`, and says whether it worked. */
 export const runInstall = (dir: string) =>
   spawnSync(manager, ["install"], {

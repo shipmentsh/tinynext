@@ -54,7 +54,7 @@ const METADATA: Record<string, string> = {
   robots: "robots.txt",
   manifest: "manifest.webmanifest",
 };
-const UNSUPPORTED = ["default", "global-error", "forbidden", "unauthorized"];
+const UNSUPPORTED = ["default", "global-error", "global-not-found", "forbidden", "unauthorized"];
 /** Beside app/, or in the root. */
 const UNSUPPORTED_ROOT = ["middleware", "proxy", "next.config", "instrumentation"];
 
@@ -304,12 +304,12 @@ export function scanRoutes(root: string): Routes {
   return { routes, notFound, instrumentation, statics };
 }
 
-/** The path as Cloudflare's run_worker_first writes it. */
-export const toGlob = (at: string) =>
-  at
-    .replace(/\/\[\[[^\]]+\]\]$/, "*")
-    .replace(/\[[^\]]+\]/g, "*")
-    .replace(/^\*/, "/*");
+/** The path as Cloudflare's run_worker_first writes it. An optional catch-all is also its folder. */
+export function toGlobs(at: string) {
+  const optional = /\/\[\[[^\]]+\]\]$/.test(at);
+  const glob = at.replace(/\/\[\[[^\]]+\]\]$/, "/*").replace(/\[[^\]]+\]/g, "*");
+  return optional && glob !== "/*" ? [glob.slice(0, -2), glob] : [glob];
+}
 
 export const globToRegExp = (glob: string) =>
   new RegExp("^" + glob.split("*").map(escape).join(".*") + "$");

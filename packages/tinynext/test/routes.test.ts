@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, expect, test } from "vite-plus/test";
 
 import { withoutRedundant } from "../src/plugin/build.ts";
-import { globToRegExp, scanRoutes, toGlob } from "../src/plugin/routes.ts";
+import { globToRegExp, scanRoutes, toGlobs } from "../src/plugin/routes.ts";
 import { clear, write } from "./site.ts";
 
 afterAll(clear);
@@ -88,10 +88,11 @@ test("a page needs a root layout, and a site an app folder", () => {
 });
 
 test("paths as Cloudflare writes them", () => {
-  expect(toGlob("/blog/[slug]")).toBe("/blog/*");
-  expect(toGlob("/docs/[[...path]]")).toBe("/docs*");
-  expect(toGlob("/[[...path]]")).toBe("/*");
-  expect(globToRegExp("/docs*").test("/docs")).toBe(true);
+  expect(toGlobs("/blog/[slug]")).toEqual(["/blog/*"]);
+  // Not /docsify.
+  expect(toGlobs("/docs/[[...path]]")).toEqual(["/docs", "/docs/*"]);
+  expect(toGlobs("/[[...path]]")).toEqual(["/*"]);
+  expect(globToRegExp("/docs/*").test("/docs/a")).toBe(true);
   expect(globToRegExp("/a.b/*").test("/axb/c")).toBe(false);
 });
 

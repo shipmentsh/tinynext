@@ -18,6 +18,7 @@ Makes a site. In a terminal it asks for what's left out.
 
   --workers     For Cloudflare Workers, or --no-workers for static files on any host
   --no-install  Leaves out installing its packages
+  -h, --help    Shows this
 `,
 
   errors: {

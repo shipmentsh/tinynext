@@ -4,7 +4,6 @@ import type { Plugin } from "vite";
 
 import { walkValues } from "./ast.js";
 import type { Node } from "./ast.js";
-import { JSX } from "./jsx.js";
 import { runtime } from "./site.js";
 
 // What preact/compat changes on elements, from its own source (compat/src/render.js and util.js).
@@ -70,7 +69,7 @@ export function analyze(file: string, code: string) {
   const changes: Change[] = [];
   let compat = false;
   let forms = false;
-  const nextForm = /["']next\/form["']/.test(code);
+  let nextForm = false;
 
   function style(attribute: Node) {
     const value = unwrap(attribute.value?.expression ?? null);
@@ -106,11 +105,20 @@ export function analyze(file: string, code: string) {
 
   function element(node: Node, tag: string) {
     const attributes = new Map<string, Node>();
+    let spread = false;
     for (const attribute of node.attributes as Node[]) {
-      if (attribute.type === "JSXSpreadAttribute") {
-        if (tag === "input" || tag === "textarea" || tag === "select") compat = true;
-      } else attributes.set(attribute.name.name, attribute);
+      if (attribute.type === "JSXSpreadAttribute") spread = true;
+      else {
+        attributes.set(attribute.name.name, attribute);
+        // What's spread before these types can only hold an onChange that works the same.
+        if (
+          attribute.name.name === "type" &&
+          /^(checkbox|radio|file)$/.test(String(literal(attribute)))
+        )
+          spread = false;
+      }
     }
+    if (spread && (tag === "input" || tag === "textarea" || tag === "select")) compat = true;
     const rename = (name: string, text: string) => {
       const at = attributes.get(name)!.name as Node;
       changes.push({ start: at.start, end: at.end, text });
@@ -177,12 +185,10 @@ export function analyze(file: string, code: string) {
   const { program, errors } = parseSync(file.replace(/\.js$/, ".jsx"), code);
   if (!errors.length) {
     for (const node of program.body as Node[])
-      if (
-        node.type === "ImportDeclaration" &&
-        node.source.value === "react" &&
-        node.importKind !== "type"
-      )
-        react(node);
+      if (node.type === "ImportDeclaration" && node.importKind !== "type") {
+        if (node.source.value === "react") react(node);
+        nextForm ||= node.source.value === "next/form";
+      }
     walkValues(program, (node) => {
       if (node.type === "Identifier") compat ||= REACT_ONLY.test(node.name);
       if (node.type !== "JSXOpeningElement") return;
@@ -202,10 +208,11 @@ export const rewrites = (): Plugin => ({
   sharedDuringBuild: true,
   applyToEnvironment: ({ name }) => name === "client",
   transform: {
-    filter: { id: { include: /\.([jt]sx|js)$/, exclude: "**/node_modules/**" } },
+    // Hooks and helpers without JSX can still use what only React has.
+    filter: { id: { include: /\.m?[jt]sx?$/, exclude: "**/node_modules/**" } },
     handler(code, id) {
-      if (id.endsWith(".js") && !JSX.test(code)) return;
       const { changes, compat, forms } = analyze(id, code);
+      if (!changes.length && !compat && !forms) return;
       const text = new MagicString(code);
       for (const { start, end, text: to } of changes) text.update(start, end, to);
       if (compat) text.prepend('import "preact/compat/client";');

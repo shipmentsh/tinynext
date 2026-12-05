@@ -3,7 +3,7 @@ import path from "node:path";
 
 import pkg from "../package.json" with { type: "json" };
 import type { Site } from "./ask.ts";
-import { managerFiles } from "./manager.ts";
+import { managerFiles, script } from "./manager.ts";
 import { copyStarter, IGNORED } from "./starter.ts";
 
 const edit = (file: string, change: (text: string) => string) =>
@@ -24,6 +24,12 @@ const setWorkerName = (dir: string, name: string) =>
     text.replace('"site"', JSON.stringify(name)),
   );
 
+/** The commands in AGENTS.md, for the package manager it was made with. */
+const setCommands = (dir: string) =>
+  edit(path.join(dir, "AGENTS.md"), (text) =>
+    text.replaceAll(/`npm run (\w+)`/g, (_, name: string) => `\`${script(name)}\``),
+  );
+
 /** npm leaves .gitignore files out of packages, so it's written here. */
 const writeGitignore = (dir: string) =>
   fs.writeFileSync(path.join(dir, ".gitignore"), `${IGNORED.join("\n")}\n`);
@@ -38,6 +44,7 @@ export const makeSite = ({ dir, name, workers }: Site) => {
   copyStarter(workers ? "workers" : "static", dir);
   setPackage(dir, name);
   if (workers) setWorkerName(dir, name);
+  setCommands(dir);
   writeGitignore(dir);
   writeManagerFiles(dir, workers);
 };
