@@ -16,7 +16,11 @@ export default function dynamic<P extends object>(
   { loading, ssr = true }: DynamicOptions = {},
 ) {
   if (ssr) {
-    const Lazy = lazy(() => load().then(component));
+    const Lazy = lazy(() =>
+      load().then(component, (error: unknown) => () => {
+        throw error;
+      }),
+    );
     return (props: P) => h(ErrorBoundary, null, h(Lazy, props));
   }
   return (props: P) => {

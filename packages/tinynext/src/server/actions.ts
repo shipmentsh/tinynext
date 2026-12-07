@@ -15,7 +15,7 @@ const loaded = new Map<string, Action>();
 const mark = (id: string, action: Action, bound: unknown[]): Action =>
   Object.assign(action, {
     $action: id,
-    $bound: bound.length ? sign(bound) : undefined,
+    $bound: bound.length ? sign(bound, id) : undefined,
     $args: [],
     bind: (_: unknown, ...more: unknown[]) =>
       mark(id, (...rest) => action(...more, ...rest), [...bound, ...more]),
@@ -34,9 +34,34 @@ function isOwn({ headers }: Request, url: URL) {
   return from ? from === "same-origin" : URL.parse(headers.get("origin") ?? "")?.host === url.host;
 }
 
+/** Reads the body up to MAX_BODY bytes, or returns null when it exceeds the limit. */
+async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return body;
+}
+
 /** A form's arguments: those of the button, or of its form, then the form. */
-async function fromForm(request: Request, url: URL) {
-  const form = await request.formData();
+async function fromForm(bytes: Uint8Array<ArrayBuffer>, headers: Headers, url: URL) {
+  const form = await new Response(bytes, { headers }).formData();
   const field = (name: string) => {
     const value = url.searchParams.get(name) ?? form.get(name);
     form.delete(name);
@@ -55,8 +80,11 @@ export async function handleAction(
   if (request.method !== "POST") return new Response(null, { status: 405 });
   if (!isOwn(request, url)) return new Response(null, { status: 403 });
   const size = request.headers.get("content-length");
-  if (size === null) return new Response(null, { status: 411 });
-  if (Number(size) > MAX_BODY) return new Response(null, { status: 413 });
+  if (size !== null) {
+    const length = Number(size);
+    if (!Number.isFinite(length) || length < 0) return new Response(null, { status: 400 });
+    if (length > MAX_BODY) return new Response(null, { status: 413 });
+  }
 
   const id = url.pathname.slice("/_actions/".length);
   const [file = "", name = ""] = id.split("/");
@@ -66,19 +94,22 @@ export async function handleAction(
   if (typeof action !== "function" || !("$action" in action))
     return new Response(null, { status: 410 });
 
+  const bytes = await readBody(request);
+  if (!bytes) return new Response(null, { status: 413 });
+
   const script = request.headers.get("x-action") === "1";
   let sent: { bound: unknown; args: unknown };
   try {
     sent = request.headers.get("content-type")?.includes("json")
-      ? ((await request.json()) as typeof sent)
-      : await fromForm(request, url);
+      ? (JSON.parse(new TextDecoder().decode(bytes)) as typeof sent)
+      : await fromForm(bytes, request.headers, url);
   } catch {
     return new Response(null, { status: 400 });
   }
   const { bound, args } = sent;
   if (!Array.isArray(args) || !(bound == null || typeof bound === "string"))
     return new Response(null, { status: 400 });
-  const signed = bound ? await verify(bound) : [];
+  const signed = bound ? await verify(bound, id) : [];
   // Not what this build signed: a page from before a deploy, or changed in the browser.
   if (!signed) return new Response(null, { status: 410 });
   args.unshift(...signed);

@@ -1132,3 +1132,108 @@ test("a budget fails the build when a page loads more", async () => {
     { budget: { js: 1 } },
   );
 });
+
+test("only client components render a part of a client export, as in Next.js", async () => {
+  const tabs = `"use client";
+function Root({ children }) { return <div>{children}</div>; }
+function Trigger({ label }) { return <button onClick={() => {}}>{label}</button>; }
+function Close({ label }) { return <button onClick={() => {}}>{label}</button>; }
+export const Tabs = { Root, Trigger };
+export const Dialog = Object.assign(Root, { Close });`;
+  for (const [used, part] of [
+    ["<Tabs.Trigger label='t' />", "Tabs.Trigger"],
+    ["<Dialog><Dialog.Close label='d' /></Dialog>", "Dialog.Close"],
+  ] as const)
+    await expect(
+      build({
+        "tabs.tsx": tabs,
+        "app/page.tsx": page(used, 'import { Dialog, Tabs } from "../tabs";'),
+      }),
+    ).rejects.toThrow(`Cannot access ${part} on the server. You cannot dot into a client module`);
+  const site = await build({
+    "tabs.tsx": tabs,
+    "menu.tsx": `"use client";
+import { Dialog, Tabs } from "./tabs";
+export const Menu = () => <Dialog><Tabs.Trigger label="t" /><Dialog.Close label="c" /></Dialog>;`,
+    "app/page.tsx": page("<Menu />", 'import { Menu } from "../menu";'),
+  });
+  expect(site.read("index.html")).toContain("<button>t</button><button>c</button>");
+});
+
+test("null-prototype objects and special numbers cross to client components, circular refs throw", async () => {
+  const site = await build({
+    "counter.tsx": COUNTER.replace("{label}", ""),
+    "app/page.tsx": `import { Counter } from "../counter";
+const data = Object.assign(Object.create(null), { ok: true, n: NaN, inf: Infinity, neg: -0 });
+export default function Page() { return <Counter label={data} />; }`,
+  });
+  const sent = /<!--\$i0(.*?)-->/.exec(site.read("index.html"))![1]!;
+  expect(JSON.parse(sent)[1].label).toEqual({
+    ok: true,
+    n: { $t: "Number", $v: "NaN" },
+    inf: { $t: "Number", $v: "Infinity" },
+    neg: { $t: "Number", $v: "-0" },
+  });
+  await expect(
+    build({
+      "counter.tsx": COUNTER.replace("{label}", ""),
+      "app/page.tsx": `import { Counter } from "../counter";
+const loop: Record<string, unknown> = {};
+loop.self = loop;
+export default function Page() { return <Counter label={loop} />; }`,
+    }),
+  ).rejects.toThrow("circular reference");
+});
+
+test("preact/compat does not leak into the shared runtime chunk", async () => {
+  const site = await build({
+    "counter.tsx": COUNTER,
+    "portal.tsx": `"use client";
+import { createPortal } from "react-dom";
+import { useState } from "react";
+export function Portal() { const [on] = useState(false); return on ? createPortal(<p />, document.body) : <span />; }`,
+    "app/page.tsx": use('label="a"'),
+    "app/portal/page.tsx": page("<Portal />", 'import { Portal } from "../../portal";'),
+  });
+  const runtimeFile = site.scripts().find((name) => name.startsWith("runtime-"))!;
+  expect(site.read("assets/" + runtimeFile)).not.toContain("createPortal");
+});
+
+test("speculation rules exclude dynamic pages and prerender static ones", async () => {
+  const site = await build(
+    {
+      "app/page.tsx": page('<a href="/about">About</a>'),
+      "app/about/page.tsx": page("<p>About</p>"),
+      "app/account/page.tsx": `import { cookies } from "next/headers";
+export default async function Page() { return <p>{(await cookies()).size}</p>; }`,
+    },
+    { workers: true },
+  );
+  const match = /<script type="speculationrules">(.*?)<\/script>/.exec(site.read("index.html"))!;
+  const rules = JSON.parse(match[1]!) as {
+    prefetch: { where: { and: unknown[] }; eagerness: string }[];
+    prerender: { where: { and: unknown[] }; eagerness: string }[];
+  };
+  expect(rules.prefetch[0]!.where.and).toContainEqual({ not: { href_matches: "/account" } });
+  expect(rules.prerender[0]!.eagerness).toBe("conservative");
+});
+
+test("client-only CSS is kept in the client output", async () => {
+  const site = await build({
+    "node_modules/browser-ui/package.json": JSON.stringify({
+      name: "browser-ui",
+      type: "module",
+      exports: { ".": { tinynext: "./server.js", default: "./browser.js" } },
+    }),
+    "node_modules/browser-ui/only.css": `.only-client-marker { color: purple; }`,
+    "node_modules/browser-ui/server.js": `export const Widget = () => null;`,
+    "node_modules/browser-ui/browser.js": `import "./only.css";\nexport const Widget = () => "browser";`,
+    "host.tsx": `"use client";
+import { useState } from "react";
+import { Widget } from "browser-ui";
+export function Host() { const [n] = useState(0); return <div>{n}<Widget /></div>; }`,
+    "app/page.tsx": page("<Host />", 'import { Host } from "../host";'),
+  });
+  const cssFiles = site.files().filter((name) => name.endsWith(".css"));
+  expect(cssFiles.some((file) => site.read(file).includes("only-client-marker"))).toBe(true);
+});

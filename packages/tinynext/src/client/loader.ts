@@ -38,7 +38,8 @@ const revive =
         if (SLOTS && sent?.$c != null) return slot("$c" + sent.$c);
         if (ACTIONS && sent?.$a != null)
           return sent.$a ? call(sent.$a, sent.$b, sent.$e) : () => location.reload();
-        if (TYPES && sent?.$t) return new (types as any)[sent.$t](sent.$v);
+        if (TYPES && sent?.$t)
+          return sent.$t === "Number" ? +sent.$v : new (types as any)[sent.$t](sent.$v);
         return sent;
       }
     : undefined;

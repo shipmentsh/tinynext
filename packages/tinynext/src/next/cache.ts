@@ -5,10 +5,18 @@ export function refresh() {
   store().revalidate = true;
 }
 
+const decode = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
 /** Whether a path, or a route like `/blog/[slug]`, names this page or, as a layout, one around it. */
 function covers(path: string, page: string, type?: "layout" | "page") {
   const want = path.split("/").filter((part) => part && !/^\(.*\)$/.test(part));
-  const have = page.split("/").filter(Boolean).map(decodeURIComponent);
+  const have = page.split("/").filter(Boolean).map(decode);
   for (const [i, part] of want.entries()) {
     if (/^\[\[?\.\.\./.test(part)) return true;
     if (i >= have.length || (!/^\[.+\]$/.test(part) && part !== have[i])) return false;

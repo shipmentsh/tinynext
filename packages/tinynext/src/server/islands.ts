@@ -74,8 +74,24 @@ function Unseen({ seen, slots }: { seen: Set<number>; slots: Map<number, Compone
     );
 }
 
+const isPlainObject = (value: unknown): value is Props =>
+  typeof value === "object" &&
+  value !== null &&
+  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+
+/** Components reached through a `"use client"` export, such as Tabs.Trigger, by that name. Next.js lets only client components render them. */
+export const parts = new WeakMap<object, string>();
+
+function addParts(name: string, from: object) {
+  for (const [key, value] of Object.entries(from))
+    // One exported by its own name is a client component of its own.
+    if (/^[A-Z]/.test(key) && typeof value === "function" && !(CLIENT in value))
+      parts.set(value, `${name}.${key}`);
+}
+
 /** Wraps a `"use client"` export where the server renders it. */
 export function island(id: string, name: string, component: unknown) {
+  if (isPlainObject(component)) addParts(name, component);
   if (typeof component !== "function") return component;
   const Component = component as FunctionComponent<Record<string, unknown>>;
   // Not a component, but what other client components read.
@@ -89,6 +105,7 @@ export function island(id: string, name: string, component: unknown) {
     const current = store();
     const slots = new Map<number, ComponentChildren>();
     const seen = new Set<number>();
+    const visiting = new Set<object>();
 
     /** [what the browser is sent, what renders now] */
     function send(value: unknown, at: string): [unknown, unknown] {
@@ -98,6 +115,8 @@ export function island(id: string, name: string, component: unknown) {
         const $ = { id: slot, seen, jsx: value as ComponentChildren };
         return [{ $c: slot }, h(Slot, { ...(isValidElement(value) && value.props), $ })];
       }
+      if (typeof value === "number" && (!Number.isFinite(value) || Object.is(value, -0)))
+        return [{ $t: "Number", $v: Object.is(value, -0) ? "-0" : String(value) }, value];
       if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value))
         return [value, value];
       if (typeof value === "function" && "$action" in value) {
@@ -109,28 +128,33 @@ export function island(id: string, name: string, component: unknown) {
         return [{ $t: type, $v: sent }, make(real)] as [unknown, unknown];
       }
       if (value instanceof Date) return [{ $t: "Date", $v: +value }, value];
-      if (value instanceof Map)
-        return typed("Map", [...(value as Map<unknown, unknown>)], (real) => new Map(real));
-      if (value instanceof Set)
-        return typed("Set", [...(value as Set<unknown>)], (real) => new Set(real));
-      const { then, $now } = value as PromiseLike<unknown> & Partial<Later>;
-      if (typeof then === "function") {
-        if ($now) return typed("Promise", $now(), () => value);
-        return typed("Promise", use(value as Promise<unknown>), Settled);
+      if (typeof value === "object") {
+        if (visiting.has(value)) throw new Error(`<${name}> has a circular reference in "${at}".`);
+        visiting.add(value);
       }
-      const list = Array.isArray(value);
-      if (
-        list ||
-        (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype)
-      ) {
-        // A key of our own.
-        if (["$a", "$c", "$t"].some((key) => key in value))
-          return typed("Object", Object.entries(value), Object.fromEntries);
-        const sent: any = list ? [] : {};
-        const real: any = list ? [] : {};
-        for (const [key, item] of Object.entries(value))
-          [sent[key], real[key]] = send(item, at ? `${at}.${key}` : key);
-        return [sent, real];
+      try {
+        if (value instanceof Map)
+          return typed("Map", [...(value as Map<unknown, unknown>)], (real) => new Map(real));
+        if (value instanceof Set)
+          return typed("Set", [...(value as Set<unknown>)], (real) => new Set(real));
+        const { then, $now } = value as PromiseLike<unknown> & Partial<Later>;
+        if (typeof then === "function") {
+          if ($now) return typed("Promise", $now(), () => value);
+          return typed("Promise", use(value as Promise<unknown>), Settled);
+        }
+        const list = Array.isArray(value);
+        if (list || isPlainObject(value)) {
+          // A key of our own.
+          if (["$a", "$c", "$t"].some((key) => key in value))
+            return typed("Object", Object.entries(value), Object.fromEntries);
+          const sent: any = list ? [] : {};
+          const real: any = list ? [] : {};
+          for (const [key, item] of Object.entries(value))
+            [sent[key], real[key]] = send(item, at ? `${at}.${key}` : key);
+          return [sent, real];
+        }
+      } finally {
+        if (typeof value === "object") visiting.delete(value);
       }
       const kind =
         typeof value === "object"
@@ -165,6 +189,7 @@ export function island(id: string, name: string, component: unknown) {
   }
   // What other client components read from it, such as Tabs.Panel.
   Object.setPrototypeOf(Island, Component);
+  addParts(name, Component);
   Island.displayName = name;
   Object.assign(Island, { [CLIENT]: id });
   return Island;

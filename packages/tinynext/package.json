@@ -23,6 +23,7 @@
   "files": [
     "dist",
     "types",
+    "docs",
     "LICENSE.md",
     "README.md"
   ],
@@ -52,7 +53,7 @@
     "test:e2e": "vp pack && playwright test",
     "check": "vp check",
     "format": "vp check --fix",
-    "prepack": "vp pack && cp ../../README.md ."
+    "prepack": "bun run build && cp ../../README.md ."
   },
   "dependencies": {
     "@babel/core": "^7.29.17",

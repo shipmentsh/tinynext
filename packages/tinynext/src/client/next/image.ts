@@ -23,8 +23,8 @@ export default function Image(props: ImageProps) {
   );
   // It may be there before this is.
   useLayoutEffect(() => {
-    const { complete, naturalWidth } = own.current!;
-    if (complete && naturalWidth) own.current!.dispatchEvent(new Event("load"));
+    const image = own.current;
+    if (image?.complete && image.naturalWidth) image.dispatchEvent(new Event("load"));
   }, [img.src]);
 
   function load(event: SyntheticEvent<HTMLImageElement>) {

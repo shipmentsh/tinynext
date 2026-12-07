@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -87,13 +88,22 @@ export class Site {
   resizes = false;
   /** The files of fonts that are fetched first, by their stylesheet. */
   fonts = new Map<string, string[]>();
+  /** Signs what server actions are bound to. Stable across deploys with NEXT_SERVER_ACTIONS_ENCRYPTION_KEY. */
+  readonly key: string;
+  /** CSS modules already included in the server's stylesheets. */
+  serverCss = new Set<string>();
   /** Whether a package uses what React 19 added. */
   react19 = false;
   #sources: Sources | null = null;
   #routes: Routes | null = null;
+  #reached = new Map<string, Set<string>>();
 
   constructor(readonly options: Options) {
     this.workers = !!options.workers;
+    const configured = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY;
+    this.key = configured
+      ? crypto.createHash("sha256").update(configured).digest("base64")
+      : crypto.randomBytes(32).toString("base64");
   }
 
   /** The environment whose code renders pages while building. */
@@ -114,11 +124,18 @@ export class Site {
     return normalizePath(path.relative(this.root, id.split("?")[0]!));
   }
 
-  /** The app folder's routes: read again for each request in dev, where files come and go, and once a build. */
+  /** The app folder's routes: cached and invalidated on file add/remove in dev, once per build. */
   routes(fresh = false) {
-    if (this.dev) return scanRoutes(this.root);
     if (fresh) this.#routes = null;
     return (this.#routes ??= scanRoutes(this.root));
+  }
+
+  forgetRoutes() {
+    this.#routes = null;
+  }
+
+  forgetReach() {
+    this.#reached.clear();
   }
 
   /** The client components of error.tsx files, which show when a client component fails. */
@@ -158,10 +175,23 @@ export class Site {
   }
 
   /** Every module a file imports. */
-  reach(file: string, seen = new Set<string>()) {
-    if (seen.has(file)) return seen;
-    seen.add(file);
-    for (const next of this.graph.get(file) ?? []) this.reach(next, seen);
-    return seen;
+  reach(file: string, seen?: Set<string>) {
+    if (seen) {
+      if (seen.has(file)) return seen;
+      for (const one of this.reach(file)) seen.add(one);
+      return seen;
+    }
+    let cached = this.#reached.get(file);
+    if (!cached) {
+      cached = new Set<string>();
+      const visit = (id: string) => {
+        if (cached!.has(id)) return;
+        cached!.add(id);
+        for (const next of this.graph.get(id) ?? []) visit(next);
+      };
+      visit(file);
+      this.#reached.set(file, cached);
+    }
+    return cached;
   }
 }

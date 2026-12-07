@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-
 import type { ImageFile, Links } from "../server/metadata.js";
 import { imageConfig } from "./images.js";
 import { filesOf, findRootFile, globToRegExp, toGlobs } from "./routes.js";
@@ -25,9 +23,6 @@ export const ids = {
 };
 
 const text = JSON.stringify;
-
-/** Signs what server actions are bound to. One for each build, as in Next.js, and each dev server. */
-const KEY = crypto.randomBytes(32).toString("base64");
 
 /** Loads `virtual:tinynext/*`. Everything the runtime knows about a site reaches it this way. */
 export function loadVirtual(site: Site, id: string, environment: string): string | undefined {
@@ -73,7 +68,7 @@ export default {
           : `export const bindings = null;`,
         `export const dev = ${site.dev}, workers = ${site.workers}, usesParams = ${all || site.uses.has("useParams")}, resizes = ${site.resizes};`,
         // Never in the browser's code.
-        `export const key = ${text(environment === "client" ? "" : KEY)};`,
+        `export const key = ${text(environment === "client" ? "" : site.key)};`,
       ].join("\n");
     case "flags":
       return Object.entries({ ...site.flags, DEV: site.dev })

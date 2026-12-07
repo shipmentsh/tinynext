@@ -24,6 +24,11 @@ test.each([
     "form state",
     `import { useFormStatus } from "react-dom"; export const A = () => <p>{String(useFormStatus().pending)}</p>;`,
   ],
+  ["custom component defaultValue", `export const A = () => <Tabs defaultValue="a" />;`],
+  [
+    "local variable named persist",
+    `export const A = () => { const persist = true; return <p>{String(persist)}</p>; };`,
+  ],
 ])("%s: Preact core is enough", (_, code) => {
   expect(needs(code)).toBe(false);
 });
@@ -33,6 +38,10 @@ test.each([
   ["a style for a component", `export const A = () => <B style={{ width: 1 }} />;`],
   ["props after a radio's type", `export const A = (p) => <input type="radio" {...p} />;`],
   ["props on a text input", `export const A = (p) => <input {...p} type="text" />;`],
+  [
+    "nativeEvent member access",
+    `export const A = () => <button onClick={(e) => console.log(e.nativeEvent)} />;`,
+  ],
 ])("%s: needs preact/compat", (_, code) => {
   expect(needs(code)).toBe(true);
 });

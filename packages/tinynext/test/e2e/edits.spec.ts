@@ -125,6 +125,15 @@ test("routes come and go", async ({ page, errors }, info) => {
     await expect(icon).toHaveCount(1, { timeout: 500 });
   }).toPass({ timeout: 10000 });
   expect((await page.request.get("/fresh/deep/icon.svg")).status()).toBe(200);
+  fs.copyFileSync("test/sites/static/app/blog/opengraph-image.png", `${dir}/opengraph-image.png`);
+  for (const alt of ["First", "Second"]) {
+    write(info, "app/fresh/deep/opengraph-image.alt.txt", alt);
+    await expect(async () => {
+      await open(page, "/fresh/deep");
+      const meta = page.locator('meta[property="og:image:alt"]');
+      await expect(meta).toHaveAttribute("content", alt, { timeout: 500 });
+    }).toPass({ timeout: 10000 });
+  }
   fs.rmSync(dir, { recursive: true });
   await expect(async () => {
     expect(await open(page, "/fresh/deep")).toBe(404);

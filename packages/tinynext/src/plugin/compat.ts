@@ -164,7 +164,7 @@ export function analyze(file: string, code: string) {
       forms ||= isFormAction(name, attribute);
       compat ||=
         !!EVENTS[name.replace(/Capture$/, "")] ||
-        /^(download|translate|defaultValue)$/.test(name) ||
+        /^(download|translate)$/.test(name) ||
         SVG_PROPS.test(name) ||
         (name === "style" && style(attribute)?.length !== 0);
     }
@@ -189,8 +189,15 @@ export function analyze(file: string, code: string) {
         if (node.source.value === "react") react(node);
         nextForm ||= node.source.value === "next/form";
       }
-    walkValues(program, (node) => {
-      if (node.type === "Identifier") compat ||= REACT_ONLY.test(node.name);
+    walkValues(program, (node, parent) => {
+      if (
+        node.type === "Identifier" &&
+        REACT_ONLY.test(node.name) &&
+        parent?.type === "MemberExpression" &&
+        parent.property === node &&
+        !parent.computed
+      )
+        compat = true;
       if (node.type !== "JSXOpeningElement") return;
       const tag = node.name.type === "JSXIdentifier" ? (node.name.name as string) : "";
       if (/^[a-z]/.test(tag)) element(node, tag);

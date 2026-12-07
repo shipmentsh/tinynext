@@ -71,16 +71,16 @@ const fromBase64 = (text: string) =>
 const SIGNATURE = 43;
 
 /** What an action is bound to, as the page sends it: signed, so the browser can't change it. */
-export function sign(args: unknown[]) {
+export function sign(args: unknown[], scope = "") {
   const json = JSON.stringify(args);
-  const text = new TextEncoder().encode(json);
+  const text = new TextEncoder().encode(scope ? `${scope}\0${json}` : json);
   return toBase64(sha256(join(outer, sha256(join(inner, text))))) + json;
 }
 
 let verifying: Promise<CryptoKey> | undefined;
 
-/** The bound arguments, or null when they aren't what this build signed. */
-export async function verify(token: string): Promise<unknown[] | null> {
+/** The bound arguments, or null when they aren't what this build signed for this action. */
+export async function verify(token: string, scope = ""): Promise<unknown[] | null> {
   verifying ??= crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, [
     "verify",
   ]);
@@ -90,7 +90,7 @@ export async function verify(token: string): Promise<unknown[] | null> {
       "HMAC",
       await verifying,
       fromBase64(token.slice(0, SIGNATURE)),
-      new TextEncoder().encode(json),
+      new TextEncoder().encode(scope ? `${scope}\0${json}` : json),
     );
     return valid ? (JSON.parse(json) as unknown[]) : null;
   } catch {

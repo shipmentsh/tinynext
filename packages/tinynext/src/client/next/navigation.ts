@@ -23,8 +23,12 @@ function useUrl<T>(first: T, read: () => T) {
     const update = () => setValue(read);
     update();
     const { navigation } = window as unknown as { navigation?: EventTarget };
-    navigation?.addEventListener("currententrychange", update);
-    return () => navigation?.removeEventListener("currententrychange", update);
+    if (navigation) {
+      navigation.addEventListener("currententrychange", update);
+      return () => navigation.removeEventListener("currententrychange", update);
+    }
+    addEventListener("popstate", update);
+    return () => removeEventListener("popstate", update);
   }, []);
   return value;
 }

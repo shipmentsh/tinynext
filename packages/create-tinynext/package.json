@@ -34,7 +34,7 @@
     "test": "vp test",
     "check": "vp check",
     "format": "vp check --fix",
-    "prepack": "vp pack && rm -rf starters && mkdir starters && cp -R ../../starters/static ../../starters/workers starters/",
+    "prepack": "bun run build && rm -rf starters && mkdir starters && cp -R ../../starters/static ../../starters/workers starters/",
     "postpack": "rm -rf starters"
   },
   "devDependencies": {

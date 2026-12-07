@@ -116,6 +116,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       const resolve = {
         conditions: ["tinynext", ...(site.workers ? [] : defaultServerConditions)],
       };
+      const targetCss = command === "build" ? await cssTarget(user) : undefined;
       const ssr = {
         resolve,
         ...(serving && {
@@ -132,6 +133,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
             outDir: ".tinynext",
             emitAssets: true,
             copyPublicDir: false,
+            ...(targetCss !== undefined && { cssTarget: targetCss }),
             rolldownOptions: {
               input: { index: ids.app },
               // A second build in this process imports its own.
@@ -155,7 +157,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
           ssr,
           ...(site.workers &&
             command === "build" && {
-              prerender: { resolve, build: { emitAssets: true, cssTarget: await cssTarget(user) } },
+              prerender: { resolve, build: { emitAssets: true, cssTarget: targetCss } },
             }),
           client: {
             build: {
@@ -167,7 +169,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
                     groups: [
                       {
                         name: "runtime",
-                        test: /node_modules\/preact\/|tinynext\/dist\/client\/(loader|wake|jsx)\.js|preact-root-fragment/,
+                        test: /node_modules\/preact\/(dist|hooks)\/|tinynext\/dist\/client\/(loader|wake|jsx)\.js|preact-root-fragment/,
                       },
                     ],
                   },
@@ -286,7 +288,9 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       if (name === "client")
         return modules.filter(({ url, importers }) => importers.size || !url.endsWith("?direct"));
       if (name !== "ssr") return;
-      const isNew = type !== "update";
+      // Routes read the alt text of images, besides which files there are.
+      const isNew = type !== "update" || file.endsWith(".alt.txt");
+      if (isNew) site.forgetRoutes();
       const inApp = file.startsWith(`${normalizePath(findAppDir(site.root))}/`);
       const isCode = /\.([jt]sx?|mdx)$/.test(file);
       if (isCode ? site.forgetSources() || isNew : isNew && inApp) {

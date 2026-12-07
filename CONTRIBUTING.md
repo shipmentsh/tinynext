@@ -45,4 +45,4 @@ bun run test:e2e  # in Chromium
 - A page without client components has no JavaScript, and a small one has about 6 KB. What most pages don't use isn't in their script.
 - Next.js's names and files mean what they mean there, or the build says that they don't work.
 - A bug comes with a test that fails without its fix.
-- Comments say what the code can't. Behavior goes in the README.
+- Comments say what the code can't. Behavior goes in `packages/tinynext/docs/agents.md`.

@@ -28,8 +28,8 @@ const WAKE = /tinynext\/dist\/client\/wake\.js$/;
 const REST = /(["'`])tinynext:rest\/(\w+)\1/g;
 /** What's only in a page for code with it. */
 const USED = /\b(useParams|useId|onNavigate)\b/g;
-/** A path in what a client component is sent. */
-const SENT = /[^=]"(\/[^"\s]+)"/g;
+/** A client component's serialized marker in HTML. */
+const ISLAND_MARKER = /<!--\$[in]\d+(\[.*?\])-->/g;
 
 type Built = Listed & { made: Prerendered };
 type Page = Built & { made: Extract<Prerendered, { kind: "page" }> };
@@ -60,6 +60,8 @@ export function build(site: Site, options: Options): Plugin {
       handler(_, bundle) {
         const { name } = this.environment;
         if (name === site.renderer) {
+          site.forgetReach();
+          site.serverCss.clear();
           for (const id of this.getModuleIds()) {
             const { code, importedIds, dynamicallyImportedIds } = this.getModuleInfo(id)!;
             const isLibrary = LIBRARY.test(id);
@@ -73,19 +75,34 @@ export function build(site: Site, options: Options): Plugin {
           }
           for (const one of Object.values(bundle))
             if (one.type === "chunk")
-              for (const css of one.viteMetadata?.importedCss ?? [])
-                site.styles.set(
-                  css,
-                  one.moduleIds.map((id) => site.rel(id)).filter((file) => STYLES.test(file)),
-                );
+              for (const css of one.viteMetadata?.importedCss ?? []) {
+                const modules = one.moduleIds
+                  .map((id) => site.rel(id))
+                  .filter((file) => STYLES.test(file));
+                site.styles.set(css, modules);
+                for (const file of modules) site.serverCss.add(file);
+              }
         }
         if (name !== "client") return;
         fillRest(bundle);
-        // Styles come from the server's build, which has every component's.
+        // Styles come from the server's build, except CSS imported only on the client (e.g. ssr: false).
+        const clientOnlyCss = new Set<string>();
+        for (const output of Object.values(bundle)) {
+          if (output.type !== "chunk") continue;
+          const ownCss = output.moduleIds
+            .map((id) => site.rel(id))
+            .filter((file) => STYLES.test(file) && !site.serverCss.has(file));
+          if (ownCss.length)
+            for (const css of output.viteMetadata?.importedCss ?? []) clientOnlyCss.add(css);
+          else output.viteMetadata?.importedCss.clear();
+        }
         for (const [file, output] of Object.entries(bundle)) {
-          if (output.type === "asset" ? CSS.test(file) : output.facadeModuleId === "\0" + ids.empty)
+          if (
+            output.type === "asset"
+              ? CSS.test(file) && !clientOnlyCss.has(file)
+              : output.facadeModuleId === "\0" + ids.empty
+          )
             delete bundle[file];
-          else if (output.type === "chunk") output.viteMetadata?.importedCss.clear();
         }
       },
     },
@@ -295,7 +312,7 @@ async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
   const { resizing } = scripts;
   const sent = pages.flatMap(({ made }, i) =>
     made.page.islands.some((id) => resizing.includes(site.islands.get(id)!.file))
-      ? [...documents[i]!.matchAll(SENT)].map(([, file]) => JSON.parse(`"${file}"`) as string)
+      ? sentPaths(documents[i]!)
       : [],
   );
   const every = new Set([...imagesIn(site, output, resizing), ...sent]);
@@ -480,12 +497,13 @@ function scriptTags(chunks: Rollup.OutputChunk[]) {
         foot: `<script type="module" src="/${entry.fileName}"></script>`,
       };
     let code = entry.code.replace(/\n?\/\/# sourceMappingURL=.*\s*$/, "").trim();
-    for (const file of [...entry.imports, ...entry.dynamicImports])
+    const dir = path.posix.dirname(entry.fileName);
+    for (const file of [...entry.imports, ...entry.dynamicImports]) {
+      const rel = path.posix.relative(dir, file);
+      const local = rel.startsWith(".") ? rel : `./${rel}`;
       for (const quote of ['"', "'", "`"])
-        code = code.replaceAll(
-          `${quote}./${path.posix.basename(file)}${quote}`,
-          `${quote}/${file}${quote}`,
-        );
+        code = code.replaceAll(`${quote}${local}${quote}`, `${quote}/${file}${quote}`);
+    }
     return {
       head: preload,
       foot: `<script type="module">${code.replaceAll("</script", "<\\/script")}</script>`,
@@ -549,27 +567,42 @@ function fontTags(site: Site, output: Rollup.RollupOutput["output"]) {
   });
 }
 
+/** Extracts path strings starting with `/` from serialized island props in HTML. */
+function sentPaths(html: string) {
+  const paths: string[] = [];
+  const visit = (value: unknown) => {
+    if (typeof value === "string") {
+      if (value.startsWith("/") && !/\s/.test(value)) paths.push(value);
+    } else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object") Object.values(value).forEach(visit);
+  };
+  for (const [, raw] of html.matchAll(ISLAND_MARKER)) {
+    try {
+      visit((JSON.parse(raw!) as [string, unknown])[1]);
+    } catch {}
+  }
+  return paths;
+}
+
 /** Fetches a page when someone is about to open it. The browser does the work. */
 function speculation(routes: RouteFile[], onRequest: Set<string>) {
   const pages = routes.filter(({ kind }) => kind === "page");
   // A site of one page has nowhere to go, unless its page has many paths.
   if (pages.length < 2 && !pages[0]?.keys.length) return "";
-  const skip = routes
-    .filter(({ kind, file }) => kind === "route" && onRequest.has(file))
-    .flatMap(({ path: at }) => toGlobs(at).map((glob) => ({ not: { href_matches: glob } })));
-  const rules = {
-    prefetch: [
-      {
-        where: {
-          and: [
-            { href_matches: "/*" },
-            ...skip,
-            { not: { selector_matches: "[data-no-prefetch],[download],[rel~=nofollow]" } },
-          ],
-        },
-        eagerness: "moderate",
-      },
+  const skipGlobs = routes
+    .filter(({ kind, file }) => kind === "route" || onRequest.has(file))
+    .flatMap(({ path: at }) => toGlobs(at));
+  const skip = withoutRedundant(skipGlobs).map((glob) => ({ not: { href_matches: glob } }));
+  const where = {
+    and: [
+      { href_matches: "/*" },
+      ...skip,
+      { not: { selector_matches: "[data-no-prefetch],[download],[rel~=nofollow]" } },
     ],
+  };
+  const rules = {
+    prefetch: [{ where, eagerness: "moderate" }],
+    prerender: [{ where, eagerness: "conservative" }],
   };
   return `<script type="speculationrules">${JSON.stringify(rules)}</script>`;
 }

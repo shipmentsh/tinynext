@@ -66,7 +66,7 @@ export function serveNode(server: ViteDevServer) {
     void (async () => {
       const { runner } = server.environments.ssr as RunnableDevEnvironment;
       const { default: app } = await runner.import<{ default: App }>("virtual:tinynext/app");
-      await send(response, await app.fetch(toRequest(request)));
+      await send(response, await app.fetch(toRequest(request)), request.method === "HEAD");
     })().catch(next);
   });
 }
@@ -84,11 +84,15 @@ function toRequest(request: IncomingMessage) {
   });
 }
 
-async function send(response: ServerResponse, from: Response) {
+async function send(response: ServerResponse, from: Response, head = false) {
   response.statusCode = from.status;
   response.setHeaders(from.headers);
   // The browser may have left.
-  if (response.destroyed) return await from.body?.cancel();
+  if (response.destroyed || head) {
+    await from.body?.cancel();
+    if (!response.destroyed) response.end();
+    return;
+  }
   if (from.body) await pipeline(Readable.fromWeb(from.body as never), response);
   else response.end();
 }

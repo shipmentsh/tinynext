@@ -7,13 +7,19 @@ export function call(id: string, bound?: string, added: unknown[] = []): Action 
       const args = [...added, ...rest];
       const form = args.at(-1);
       const isForm = form instanceof FormData;
+      let body: BodyInit;
       if (isForm) {
-        if (bound) form.set("$bound", bound);
-        if (args.length > 1) form.set("$args", JSON.stringify(args.slice(0, -1)));
-      }
+        if (bound || args.length > 1) {
+          const copy = new FormData();
+          for (const [k, v] of form) copy.append(k, v);
+          if (bound) copy.set("$bound", bound);
+          if (args.length > 1) copy.set("$args", JSON.stringify(args.slice(0, -1)));
+          body = copy;
+        } else body = form;
+      } else body = JSON.stringify({ bound, args });
       const response = await fetch("/_actions/" + id, {
         method: "POST",
-        body: isForm ? form : JSON.stringify({ bound, args }),
+        body,
         headers: { "x-action": "1", ...(!isForm && { "content-type": "application/json" }) },
       });
       // A page from before a deploy calls an action that's gone.

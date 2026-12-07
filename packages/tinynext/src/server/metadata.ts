@@ -108,6 +108,11 @@ const resolved = ({ metadata, title, template }: Merged) =>
     twitter: withImages(metadata.twitter),
   }) as ResolvedMetadata;
 
+const defined = <T extends object>(value: T | undefined) =>
+  value
+    ? (Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T)
+    : ({} as T);
+
 /** One file's metadata over those above it. */
 function add({ metadata, title, template }: Merged, own: Metadata, below: boolean): Merged {
   const inTemplate = (text: string) => template?.replace("%s", () => text) ?? text;
@@ -119,7 +124,7 @@ function add({ metadata, title, template }: Merged, own: Metadata, below: boolea
   // A folder's title starts its own template, or none, for the files below it.
   if (below && own.title != null)
     template = typeof own.title === "string" ? undefined : (own.title.template ?? undefined);
-  return { metadata: { ...metadata, ...own }, title, template, last: own };
+  return { metadata: { ...metadata, ...defined(own) }, title, template, last: own };
 }
 
 /** Later files win, field by field; a title template reaches the files below it, as in Next.js. Each file's starts at once, and waits for those above it only when it reads its parent. */
@@ -137,7 +142,10 @@ async function merge(modules: MetadataModule[], props: object, leaf: number) {
     ...modules.map(async (module) => (await module.generateViewport?.(props)) ?? module.viewport),
   ]);
   const viewport: Viewport = { width: "device-width", initialScale: 1 };
-  return { ...merged, viewport: Object.assign(viewport, ...viewports) as Viewport };
+  return {
+    ...merged,
+    viewport: Object.assign(viewport, ...viewports.map(defined)) as Viewport,
+  };
 }
 
 function robots(value: Robots | string) {
@@ -163,18 +171,19 @@ export async function head(
   const { metadata: m, viewport: v, title, last } = await merge(modules, props, leaf);
   const url = (value: Address) => {
     const base = m.metadataBase && new URL(m.metadataBase);
-    if (value == null || !base || URL.canParse(value)) return value ?? undefined;
+    if (value == null || !base || URL.canParse(value) || String(value).startsWith("//"))
+      return value ?? undefined;
     // A path is from the site's root, and "./" from the page's own.
     const at = String(value).replace(/^\.(?=\/)/, () => path);
     const joined = `${base.pathname.replace(/\/$/, "")}/${at.replace(/^\/+/, "")}`;
     return new URL(joined, base).href.replace(/(?<=\w)\/$/, "");
   };
-  // An image file is used unless the page itself names another.
+  // An image file is used unless the page itself names another or opts out with null.
   const withFile = <T extends { images?: unknown }>(
     files?: ImageFile[],
     all?: T | null,
     own?: T | null,
-  ) => (files && !own?.images ? { ...all!, images: files } : all);
+  ) => (own === null ? null : files && !own?.images ? { ...all!, images: files } : all);
   const og = withFile(links.openGraph, m.openGraph, last.openGraph);
   const tw = withFile(links.twitter, m.twitter, last.twitter);
   const ogImages = many<unknown>(og?.images);

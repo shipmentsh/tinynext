@@ -120,6 +120,7 @@ test("a linked page isn't left out silently", () => {
     fs.symlinkSync(path.join(dir, from), path.join(dir, to));
   link("data", "app/data");
   link("data/a.json", "app/a.json");
+  fs.symlinkSync(path.join(dir, "missing-target"), path.join(dir, "app/broken"));
   expect(scanRoutes(dir).routes).toEqual([]);
   link("shared", "app/shared");
   expect(() => scanRoutes(dir)).toThrow("app/shared: symbolic links aren't supported");

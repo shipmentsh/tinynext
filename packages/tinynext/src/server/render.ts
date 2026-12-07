@@ -31,14 +31,16 @@ function suspending(type: Async) {
       // A social card's, which nothing of Preact renders.
       if (!this) return type(props) as ComponentChildren;
       const { started } = store();
-      let pending = started.get(props) as Pending | undefined;
+      let byType = started.get(props) as Map<Async, Pending> | undefined;
+      let pending = byType?.get(type);
       if (!pending) {
         const next: Pending = { done: false, promise: Promise.resolve() };
         next.promise = reading(() => type(props)).then(
           (value) => void Object.assign(next, { done: true, value }),
           (error: unknown) => void Object.assign(next, { done: true, failed: { error } }),
         );
-        started.set(props, (pending = next));
+        if (!byType) started.set(props, (byType = new Map()));
+        byType.set(type, (pending = next));
       }
       if (!pending.done) throw pending.promise;
       if (pending.failed) throw pending.failed.error;

@@ -24,9 +24,15 @@ export default function dynamic<P extends object>(
   return (props) => {
     if (found) return h(found, props) as React.ReactElement;
     if (ssr)
-      throw (loads ??= load().then((module) => {
-        found = component(module);
-      }));
+      throw (loads ??= load().then(
+        (module) => {
+          found = component(module);
+        },
+        (error: unknown) => {
+          loads = undefined;
+          throw error;
+        },
+      ));
     // Only for client components, as hooks are.
     useState(null);
     return loading ? (h(loading as ComponentType, null) as React.ReactElement) : null;

@@ -30,7 +30,7 @@ export function toHref(href: LinkProps["href"]): string {
   for (const [key, value] of Object.entries(query ?? {}))
     for (const item of Array.isArray(value) ? value : [value])
       if (item !== undefined) params.append(key, String(item));
-  const text = search ?? (params.size ? "?" + params : "");
+  const text = search || (params.size ? "?" + params : "");
   return pathname + text + (hash ? "#" + hash.replace(/^#/, "") : "");
 }
 
@@ -38,8 +38,17 @@ const navigating =
   (onNavigate: NonNullable<LinkProps["onNavigate"]>, onClick: LinkProps["onClick"]) =>
   (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event);
-    const { defaultPrevented, metaKey, ctrlKey, shiftKey, altKey } = event;
-    if (!(defaultPrevented || metaKey || ctrlKey || shiftKey || altKey)) onNavigate(event);
+    const { defaultPrevented, metaKey, ctrlKey, shiftKey, altKey, currentTarget } = event;
+    const { target } = currentTarget;
+    if (!(
+      defaultPrevented ||
+      metaKey ||
+      ctrlKey ||
+      shiftKey ||
+      altKey ||
+      (target && target !== "_self")
+    ))
+      onNavigate(event);
   };
 
 /** A link that's clicked leaves the page, so nothing here is ever pending. */

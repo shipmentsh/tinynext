@@ -163,16 +163,21 @@ export function scanRoutes(root: string): Routes {
       if (entry.isDirectory() && /^(@|\(\.)/.test(entry.name))
         problems.push(`${where}/${entry.name}: parallel and intercepting routes aren't supported.`);
 
-    for (const entry of entries)
-      if (
-        entry.isSymbolicLink() &&
-        (ROUTE.test(entry.name) ||
-          fs.globSync("**/{page,route}.{tsx,ts,jsx,js,mdx}", { cwd: path.join(dir, entry.name) })
-            .length)
-      )
+    for (const entry of entries) {
+      if (!entry.isSymbolicLink()) continue;
+      const target = path.join(dir, entry.name);
+      let linkedRoutes = ROUTE.test(entry.name);
+      if (!linkedRoutes)
+        try {
+          if (fs.statSync(target).isDirectory())
+            linkedRoutes =
+              fs.globSync("**/{page,route}.{tsx,ts,jsx,js,mdx}", { cwd: target }).length > 0;
+        } catch {}
+      if (linkedRoutes)
         problems.push(
           `${where}/${entry.name}: symbolic links aren't supported. A file here can export from where it points.`,
         );
+    }
 
     const wrap = (name: string) => {
       const file = find(name, CODE);

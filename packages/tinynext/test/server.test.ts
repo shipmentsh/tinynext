@@ -1,7 +1,10 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+vi.mock("virtual:tinynext/flags", () => ({ NAVIGATE: true }));
 
 import { escapeHtml, toJson } from "../src/document.ts";
 import { revalidatePath } from "../src/next/cache.ts";
+import { toHref } from "../src/next/link.ts";
 import { metadataFiles } from "../src/server/metadata-files.ts";
 import { head } from "../src/server/metadata.ts";
 import { Cookies, parseCookies } from "../src/server/request.ts";
@@ -177,4 +180,35 @@ test("each file's metadata starts at once, and gets those above it as its parent
   expect(started).toEqual(["layout", "page"]);
   open();
   expect(await made).toContain("<title>Post in %s | Site | Site</title>");
+});
+
+test("metadata ignores undefined, respects openGraph: null, and keeps protocol-relative URLs", async () => {
+  const made = await head(
+    [
+      {
+        metadata: {
+          metadataBase: new URL("https://x.dev"),
+          description: "Parent",
+        },
+      },
+      {
+        metadata: {
+          description: undefined,
+          openGraph: null,
+          alternates: { canonical: "//cdn.x.dev/page" },
+        },
+        viewport: { width: undefined },
+      },
+    ],
+    {},
+    { head: "", path: "/", openGraph: [{ url: "/opengraph-image.png" }] },
+  );
+  expect(made).toContain('<meta name="description" content="Parent">');
+  expect(made).not.toContain("og:image");
+  expect(made).toContain('<link rel="canonical" href="//cdn.x.dev/page">');
+  expect(made).toContain('content="width=device-width, initial-scale=1"');
+});
+
+test("toHref keeps query when search is empty string", () => {
+  expect(toHref({ pathname: "/items", search: "", query: { a: "1" } })).toBe("/items?a=1");
 });

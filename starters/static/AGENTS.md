@@ -1,6 +1,6 @@
 # A tinynext site
 
-Next.js App Router files on Preact, built by Vite. Read `node_modules/tinynext/README.md` before writing code: it says what's supported and what isn't.
+Next.js App Router files on Preact, built by Vite. Before writing code, read `node_modules/tinynext/docs/agents.md`: what's supported and what isn't, client components, Workers, images, fonts and MDX.
 
 - The `react` and `next` packages aren't installed and don't need to be. Their imports (`react`, `next/link`, `next/image`, `next/font/google`, …) get Preact and tinynext.
 - Pages are static HTML. Put `"use client"` only in the small components that need the browser, not in pages: each one adds JavaScript.

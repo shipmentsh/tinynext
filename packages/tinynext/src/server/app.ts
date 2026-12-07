@@ -89,7 +89,7 @@ export function createApp(options: AppOptions) {
       );
 
     // Client components in a live part are numbered apart from the page's own.
-    const base = part ? 1000 : 0;
+    const base = part ? 100000 : 0;
     const init: Partial<Store> = { part: !!part, nextIsland: base, nextSlot: base };
     const inStore = <T>(fn: () => Promise<T>) =>
       run({ ...init, request: workers ? request : null, url: at, params, after }, fn);

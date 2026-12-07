@@ -3,10 +3,10 @@
 Makes a [tinynext](https://github.com/shipmentsh/tinynext) site: Next.js App Router files, Preact, and almost no JavaScript.
 
 ```bash
-npm create tinynext my-site
+npm create tinynext
 ```
 
-It asks whether the site is for Cloudflare Workers. This asks nothing:
+It asks for the folder and whether the site is for Cloudflare Workers. This asks nothing:
 
 ```bash
 npm create tinynext my-site -- --workers

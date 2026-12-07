@@ -7,6 +7,7 @@ import type { Plugin } from "vite";
 
 import { walkValues } from "./ast.js";
 import type { Node } from "./ast.js";
+import { escape } from "./routes.js";
 import type { Site } from "./site.js";
 import { hash } from "./sources.js";
 
@@ -232,10 +233,15 @@ function literal(node: Node): unknown {
   throw new Error();
 }
 
+let googleFontsCsv: string | undefined;
+
 /** What Google has of a family. */
 function familyOf(name: string) {
-  const file = new URL("../../types/google-fonts.csv", import.meta.url);
-  const line = fs.readFileSync(file, "utf8").match(new RegExp(`^${name},.*$`, "m"))?.[0];
+  googleFontsCsv ??= fs.readFileSync(
+    new URL("../../types/google-fonts.csv", import.meta.url),
+    "utf8",
+  );
+  const line = googleFontsCsv.match(new RegExp(`^${escape(name)},.*$`, "m"))?.[0];
   if (!line) throw new Error("Google has no font with this name.");
   const [, normal = "", italic = "", axes = "", kind] = line.split(",");
   const weights = (digits: string) => digits.split("").map((digit) => `${digit}00`);

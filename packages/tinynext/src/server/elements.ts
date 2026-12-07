@@ -4,7 +4,7 @@ import { useRef } from "preact/hooks";
 import { ActionForm, isAction } from "../client/form.js";
 import { toRaw } from "../document.js";
 import { forHead, isHead } from "./head.js";
-import { Inside } from "./islands.js";
+import { Inside, parts } from "./islands.js";
 import { maybeStore } from "./store.js";
 
 type Props = Record<string, unknown>;
@@ -110,6 +110,11 @@ hooks.__h = (component, index, type) => {
 
 const { __b: before } = hooks;
 hooks.__b = (vnode) => {
+  const part = typeof vnode.type === "function" && parts.get(vnode.type);
+  if (part && !inClient(vnode.__))
+    throw new Error(
+      `Cannot access ${part} on the server. You cannot dot into a client module from a server component. You can only pass the imported name through.`,
+    );
   if (typeof vnode.type === "string") {
     const props = made.get(vnode) ?? vnode.props;
     vnode.props = toHtml(vnode.type, props, vnode.__);

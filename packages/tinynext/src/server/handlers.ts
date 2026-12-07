@@ -42,7 +42,14 @@ export async function callRoute(route: Route, params: Params, { request, url, af
   return run({ request: own, url, after, writable: true }, async () => {
     try {
       const asked = own ? new NextRequest(own) : buildRequest(url);
-      return withCookies((await handler(asked, { params: Promise.resolve(params) })) as Response);
+      const response = withCookies(
+        (await handler(asked, { params: Promise.resolve(params) })) as Response,
+      );
+      if (request.method === "HEAD" && !module.HEAD) {
+        await response.body?.cancel();
+        return new Response(null, { status: response.status, headers: response.headers });
+      }
+      return response;
     } catch (error) {
       if (error instanceof Redirect) return withCookies(redirectTo(error));
       if (error instanceof NotFound) return new Response(null, { status: 404 });
