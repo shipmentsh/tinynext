@@ -1,5 +1,9 @@
 # tinynext
 
+[![Shipment](https://raw.githubusercontent.com/shipmentsh/tinynext/main/.github/shipment.svg)](https://shipment.sh)
+[![npm](https://img.shields.io/npm/v/tinynext?style=for-the-badge&labelColor=080c0d&color=ff9a4a)](https://www.npmjs.com/package/tinynext)
+[![License: MIT](https://img.shields.io/github/license/shipmentsh/tinynext?style=for-the-badge&labelColor=080c0d&color=86d8a8)](https://github.com/shipmentsh/tinynext/blob/main/LICENSE)
+
 Write Next.js, ship zero JavaScript by default. Pages render to static HTML at build time, and client components hydrate with Preact when needed. Deploy static files anywhere, or add SSR.
 
 ## What you get
