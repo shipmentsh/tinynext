@@ -12,11 +12,11 @@ Write Next.js, ship zero JavaScript by default. Pages render to static HTML at b
 
 ## Start
 
-Needs Node 24+. For agents, see [`docs/agents.md`](https://tinynext.dev/docs/agents.md).
-
 ```sh
 npm create tinynext
 ```
+
+Needs Node 24+. For agents, see [`docs/agents.md`](https://tinynext.dev/docs/agents.md).
 
 ## Pages
 
@@ -62,12 +62,12 @@ Components above the fold hydrate right away, and the rest wait until the page f
 export const hydrate = "use";
 ```
 
-| Value | When it hydrates |
-| --- | --- |
-| `"idle"` | After the page finishes loading. Default below the fold. |
-| `"use"` | On the first press, focus or key. The click still lands. |
-| `"visible"` | When it becomes visible on screen. |
-| `"load"` | Immediately on page load. |
+| Value       | When it hydrates                                         |
+| ----------- | -------------------------------------------------------- |
+| `"idle"`    | After the page finishes loading. Default below the fold. |
+| `"use"`     | On the first press, focus or key. The click still lands. |
+| `"visible"` | When it becomes visible on screen.                       |
+| `"load"`    | Immediately on page load.                                |
 
 ## Server
 
@@ -104,12 +104,12 @@ export default function Page() {
 }
 ```
 
-| Feature | How it works |
-| --- | --- |
+| Feature           | How it works                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
 | Live `<Suspense>` | Read `cookies()`, `headers()` or `searchParams` inside `<Suspense>` while the shell stays static. |
-| Dynamic pages | Read request data outside `<Suspense>`, or export `dynamic = "force-dynamic"`. |
-| Server actions | Add `"use server"` to a file or function and pass it to a `<form>` or client component. |
-| API routes | Export `GET`, `POST`, etc. from `route.ts`. |
+| Dynamic pages     | Read request data outside `<Suspense>`, or export `dynamic = "force-dynamic"`.                    |
+| Server actions    | Add `"use server"` to a file or function and pass it to a `<form>` or client component.           |
+| API routes        | Export `GET`, `POST`, etc. from `route.ts`.                                                       |
 
 ### Cloudflare Workers
 
@@ -136,34 +136,34 @@ export default defineConfig({
 });
 ```
 
-| Option | What it does |
-| --- | --- |
-| `server` | Set `true` to enable SSR, actions and API routes on Node.js, Bun and other servers. |
-| `workers` | Set `true` (or Cloudflare plugin options) for the same on Cloudflare Workers, with bindings. |
-| `budget` | Max gzipped KB of `js` and `css` per page. Components with `"use"`, `"visible"` or `"idle"` don't count. The build fails past it. |
-| `images` | Same shape as Next.js's `images` config (`formats`, `remotePatterns`, `unoptimized`, `loaderFile`). |
-| `mdx` | [Sätteri](https://github.com/bruits/satteri) options (`features`, `mdastPlugins`, `hastPlugins`) for `.mdx` files. |
+| Option    | What it does                                                                                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `server`  | Set `true` to enable SSR, actions and API routes on Node.js, Bun and other servers.                                               |
+| `workers` | Set `true` (or Cloudflare plugin options) for the same on Cloudflare Workers, with bindings.                                      |
+| `budget`  | Max gzipped KB of `js` and `css` per page. Components with `"use"`, `"visible"` or `"idle"` don't count. The build fails past it. |
+| `images`  | Same shape as Next.js's `images` config (`formats`, `remotePatterns`, `unoptimized`, `loaderFile`).                               |
+| `mdx`     | [Sätteri](https://github.com/bruits/satteri) options (`features`, `mdastPlugins`, `hastPlugins`) for `.mdx` files.                |
 
 ## What's supported
 
-| Area | Included |
-| --- | --- |
-| Routing | `app/` layouts, pages, loading, error and `not-found`, route groups, dynamic segments, `generateStaticParams`, `route.ts` |
-| Assets & SEO | `next/image`, `next/font`, `next/og`, `metadata`, `generateMetadata`, `sitemap.ts`, `robots.ts`, `manifest.ts`, social images |
-| Navigation & forms | `next/link`, `next/navigation`, `next/form`, `next/script`, `next/dynamic`, Speculation Rules prefetching |
-| Content & UI | `.mdx` pages and imports, Tailwind CSS, shadcn/ui, Base UI, `nuqs` and standard React libraries |
-| Not supported | Middleware, ISR, `"use cache"`, parallel and intercepting routes, `next.config` (the build tells you if one is used) |
+| Area               | Included                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Routing            | `app/` layouts, pages, loading, error and `not-found`, route groups, dynamic segments, `generateStaticParams`, `route.ts`     |
+| Assets & SEO       | `next/image`, `next/font`, `next/og`, `metadata`, `generateMetadata`, `sitemap.ts`, `robots.ts`, `manifest.ts`, social images |
+| Navigation & forms | `next/link`, `next/navigation`, `next/form`, `next/script`, `next/dynamic`, Speculation Rules prefetching                     |
+| Content & UI       | `.mdx` pages and imports, Tailwind CSS, shadcn/ui, Base UI, `nuqs` and standard React libraries                               |
+| Not supported      | Middleware, ISR, `"use cache"`, parallel and intercepting routes, `next.config` (the build tells you if one is used)          |
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Starts the local dev server with fast refresh. |
-| `npm run build` | Builds the site into `dist/` and prints page sizes. |
-| `npm run preview` | Previews the production build locally. |
-| `npm run start` | Runs the built production server (with `server: true`). |
-| `npm run deploy` | Deploys to Cloudflare Workers (with `workers: true`). |
-| `npm run check` | Checks formatting, lint and TypeScript types. |
+| Command           | What it does                                            |
+| ----------------- | ------------------------------------------------------- |
+| `npm run dev`     | Starts the local dev server with fast refresh.          |
+| `npm run build`   | Builds the site into `dist/` and prints page sizes.     |
+| `npm run preview` | Previews the production build locally.                  |
+| `npm run start`   | Runs the built production server (with `server: true`). |
+| `npm run deploy`  | Deploys to Cloudflare Workers (with `workers: true`).   |
+| `npm run check`   | Checks formatting, lint and TypeScript types.           |
 
 ## License
 

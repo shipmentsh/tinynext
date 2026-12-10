@@ -1,12 +1,14 @@
 # create-tinynext
 
-Creates a [tinynext](https://tinynext.dev) site. Write Next.js, ship zero JavaScript by default — hydrates with Preact when needed. Needs Node 24+.
+Creates a [tinynext](https://tinynext.dev) site. Write Next.js, ship zero JavaScript by default — hydrates with Preact when needed.
 
 ```bash
 npm create tinynext
 ```
 
-It asks for the folder and whether the site is for Cloudflare Workers. This asks nothing:
+Needs Node 24+.
+
+The command asks for the folder and whether the site is for Cloudflare Workers. This asks nothing:
 
 ```bash
 npm create tinynext my-site -- --workers
