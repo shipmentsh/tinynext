@@ -4,9 +4,9 @@ import { manager } from "./manager.ts";
 export const copy = {
   intro: "tinynext",
   folder: { message: "What's the site called?", fallback: "my-site" },
-  workers: "Is it for Cloudflare Workers? If not, it's static files for any host.",
+  workers: "Deploy to Cloudflare Workers?",
   made: (folder: string, workers: boolean) =>
-    `Made ${folder}, ${workers ? "for Cloudflare Workers" : "static files for any host"}`,
+    `Created ${folder}${workers ? " for Cloudflare Workers" : ""}`,
   installing: `Installing with ${manager}`,
   next: "Next",
   outro: "The site is in app/.",
