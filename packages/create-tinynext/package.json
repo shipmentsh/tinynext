@@ -1,7 +1,7 @@
 {
   "name": "create-tinynext",
   "version": "0.1.0",
-  "description": "Makes a tinynext site: Next.js App Router files, Preact, and almost no JavaScript",
+  "description": "Create a site with tinynext",
   "keywords": [
     "cloudflare-workers",
     "nextjs",
@@ -12,7 +12,7 @@
     "tinynext",
     "vite"
   ],
-  "homepage": "https://github.com/shipmentsh/tinynext#readme",
+  "homepage": "https://tinynext.dev",
   "bugs": "https://github.com/shipmentsh/tinynext/issues",
   "license": "MIT",
   "author": "Shipment",

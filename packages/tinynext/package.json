@@ -1,7 +1,7 @@
 {
   "name": "tinynext",
   "version": "0.1.0",
-  "description": "Next.js App Router sites on Preact and Vite, with almost no JavaScript",
+  "description": "Write Next.js, ship zero JavaScript by default. Hydrates with Preact when needed.",
   "keywords": [
     "app-router",
     "cloudflare-workers",
@@ -11,7 +11,7 @@
     "static-site",
     "vite-plugin"
   ],
-  "homepage": "https://github.com/shipmentsh/tinynext#readme",
+  "homepage": "https://tinynext.dev",
   "bugs": "https://github.com/shipmentsh/tinynext/issues",
   "license": "MIT",
   "author": "Shipment",
