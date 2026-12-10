@@ -1,3 +1,8 @@
+import { COMMANDS, VISIBLE } from "virtual:tinynext/flags";
+
+/** When a client component starts, if its file says: on first use, once it's on the screen, when the page is idle, or with the page. */
+export type Start = "use" | "visible" | "idle" | "load";
+
 /** A client component in the page, between its two comments, until it starts. */
 export interface Place {
   first: Comment;
@@ -15,12 +20,14 @@ export interface Place {
   use?(): void;
 }
 
-/** Buttons the browser does something with itself aren't clicked again. */
-const BUTTON = "button[type=button]:not([popovertarget],[commandfor])";
+/** The button a click is on. Those the browser does something with itself aren't clicked again. */
+function buttonAt(node: Element) {
+  const button = node.closest<HTMLButtonElement>("button:not([popovertarget],[commandfor])");
+  return button?.type === "button" || !button?.form ? button : null;
+}
 
 const places = new Map<Comment, Place>();
 const EVENTS = ["pointerover", "pointerdown", "focusin", "keydown", "click"];
-let listening = false;
 
 export function comments(within: Node) {
   const found: Comment[] = [];
@@ -61,7 +68,7 @@ function onEvent({ type, target }: Event) {
   if (type === "pointerover") {
     place.hovered = true;
     place.near?.();
-  } else if (type === "click") place.clicked = (target as Element).closest(BUTTON);
+  } else if (type === "click") place.clicked = buttonAt(target as Element);
   else {
     place.used = true;
     place.use?.();
@@ -69,14 +76,13 @@ function onEvent({ type, target }: Event) {
 }
 
 function toggle(on: boolean) {
-  listening = on;
   for (const event of EVENTS)
     (on ? addEventListener : removeEventListener)(event, onEvent, { capture: true, passive: true });
 }
 
 /** The place a client component starts in, which notices when it's used. */
 export function placeOf(first: Comment, last: Comment): Place {
-  if (!listening) toggle(true);
+  if (!places.size) toggle(true);
   let place = places.get(first);
   if (!place) places.set(first, (place = { first, last }));
   return place;
@@ -94,26 +100,67 @@ export function needsNow({ first, last }: Place) {
   return false;
 }
 
-/** For a page whose client components all wait: fetches the rest of its script, the file first and what it imports, when the page is idle or one is used. Preact comes with the rest. */
-export function wake([file, ...imports]: string[]) {
+/** How far from the screen what starts there is fetched. */
+export const NEAR = "200px";
+
+/** Whether an element takes a place on the page. A dialog that's closed doesn't. */
+export const hasBox = ({ x, y, width, height }: DOMRectReadOnly) => !!(x || y || width || height);
+
+/** The elements of a client component. */
+export function elements({ first, last }: Place) {
+  const found: Element[] = [];
+  for (let node = first.nextSibling; node && node !== last; node = node.nextSibling)
+    if (node instanceof Element) found.push(node);
+  return found;
+}
+
+/** Runs once a client component is on the screen, or this far from it. What has no box never is, such as a dialog that's closed, and runs the other. Returns what stops it. */
+export function watch(place: Place, run: () => void, boxless: () => void, margin = "0px") {
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const seen = entries.some(({ isIntersecting }) => isIntersecting);
+      if (!seen && entries.some(({ boundingClientRect }) => hasBox(boundingClientRect))) return;
+      observer.disconnect();
+      (seen ? run : boxless)();
+    },
+    { rootMargin: margin },
+  );
+  const all = elements(place);
+  for (const one of all) observer.observe(one);
+  if (!all.length) boxless();
+  return () => observer.disconnect();
+}
+
+/** For a page without a client component that has to start with it: fetches the rest of its script, the file first and what it imports, when one is on the screen or used, or the page is idle. With only those that start when they're seen, it's once one is near. Preact comes with the rest. */
+export function wake([file, ...imports]: string[], starts: Record<string, Start>) {
   const load = () => import(/* @vite-ignore */ file!);
+  const stops: (() => void)[] = [];
   let loading = 0;
   const fetchRest = () => {
     if (loading++) return;
+    screen.disconnect();
+    if (VISIBLE) for (const stop of stops) stop();
     for (const href of imports)
       document.head.append(
         Object.assign(document.createElement("link"), { rel: "modulepreload", href }),
       );
     load().catch(load).catch(reportError);
   };
-  let now = false;
+  const whenIdle = () => void idle().then(fetchRest);
+  const screen = new IntersectionObserver((entries) => {
+    if (entries.some(({ isIntersecting }) => isIntersecting)) fetchRest();
+  });
   for (const first of comments(document.body)) {
-    const last = first.data.startsWith("$i") && end(first);
+    if (!first.data.startsWith("$i")) continue;
+    const start = starts[first.data.split('"')[1]!];
+    const last = end(first);
+    if (!VISIBLE || start !== "visible" || !last) whenIdle();
+    // The rest says what's wrong with it.
     if (!last) continue;
     const place = placeOf(first, last);
     place.near = place.use = fetchRest;
-    now ||= needsNow(place);
+    if (!start) for (const one of elements(place)) screen.observe(one);
+    if (VISIBLE && start === "visible") stops.push(watch(place, fetchRest, whenIdle, NEAR));
+    if (COMMANDS && needsNow(place)) fetchRest();
   }
-  if (now) fetchRest();
-  else void idle().then(fetchRest);
 }

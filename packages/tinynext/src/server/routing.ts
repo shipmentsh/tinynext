@@ -1,5 +1,5 @@
 import type { FunctionComponent } from "preact";
-import { workers } from "virtual:tinynext/env";
+import { server } from "virtual:tinynext/env";
 
 import type { ImageModule, Links, MetadataModule } from "./metadata.js";
 import { run } from "./store.js";
@@ -101,7 +101,7 @@ export async function isListed(routes: Route[], route: Route, params: Params) {
   if (!route.keys.length) return true;
   const all = await staticParams(routes, route);
   const path = fill(route.path, params);
-  return all ? all.some((one) => fill(route.path, one) === path) : workers;
+  return all ? all.some((one) => fill(route.path, one) === path) : server;
 }
 
 /** A path with its params in it. */

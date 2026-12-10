@@ -1,4 +1,4 @@
-import { bindings } from "virtual:tinynext/env";
+import { host } from "virtual:tinynext/env";
 import { deviceSizes, formats, imageSizes, patterns, qualities } from "virtual:tinynext/images";
 
 import type { Context } from "./routing.js";
@@ -27,39 +27,40 @@ export async function resize({ request, url, after }: Context): Promise<Response
   const original = new Response(null, { status: 302, headers: { location: at.href } });
   const accept = request.headers.get("accept") ?? "";
   const format = formats.find((one) => accept.includes(one));
-  if (!format || !bindings?.IMAGES) return original;
-  const cache = (caches as unknown as { default: Cache }).default;
+  const makeSize = host?.resize;
+  if (!format || !host || !makeSize) return original;
   at.hash = "";
-  const file = isOwn ? await bindings.ASSETS.fetch(at) : null;
+  const file = isOwn ? await host.files(at) : null;
   // A file is the same at any URL that has it, so it's made once.
   const id = file?.headers.get("etag") ?? at.href;
   const key = new URL(url.pathname, url);
   key.search = String(new URLSearchParams({ id, w: String(width), q: String(quality), format }));
-  const kept = await cache.match(key);
-  if (kept) {
-    await file?.body?.cancel();
-    return kept;
-  }
-  try {
+  let used = false;
+  const make = async () => {
+    used = true;
     // Not where an allowed site redirects to, which could be any site.
     const from =
       file ?? (await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(TIMEOUT) }));
-    if (!from.ok || !from.body || !/^image\/(?!svg)/.test(from.headers.get("content-type") ?? ""))
-      return original;
-    const made = await bindings.IMAGES.input(from.body)
-      .transform({ width })
-      .output({ format, quality });
-    const response = new Response(made.response().body, {
+    if (!from.ok || !from.body || !/^image\/(?!svg)/.test(from.headers.get("content-type") ?? "")) {
+      await from.body?.cancel();
+      return null;
+    }
+    const made = await makeSize(from.body, { width, quality, format });
+    if (!made) return null;
+    return new Response(made, {
       headers: {
         "content-type": format,
         "cache-control": `public, max-age=${DAY}`,
         vary: "accept",
       },
     });
-    after.push(() => cache.put(key, response.clone()));
-    return response;
+  };
+  try {
+    return (await host.keep(key, make, after)) ?? original;
   } catch (error) {
     console.error(error);
     return original;
+  } finally {
+    if (!used) await file?.body?.cancel();
   }
 }

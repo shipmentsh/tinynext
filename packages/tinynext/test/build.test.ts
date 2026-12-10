@@ -113,7 +113,7 @@ test.each<[string, Record<string, string>, string, object?]>([
       "app/page.tsx": `import { cookies } from "next/headers";
 export default async function Page() { return <p>{(await cookies()).size}</p>; }`,
     },
-    "/ (app/page.tsx): cookies() needs a server. Use tinynext({ workers: true })",
+    "/ (app/page.tsx): cookies() needs a server. Use tinynext({ server: true }), or { workers: true }",
   ],
   [
     "a live part without Workers",
@@ -766,11 +766,17 @@ test("JSX in .js files", async () => {
     });
     expect(made.read("about.html")).toContain("<p>About</p>");
     const scripts = made.scripts().map((name) => made.read("assets/" + name));
-    // An id is from the file's path.
-    return scripts.map((text) => text.replace(/"?\w{8}"?(?=:a}\);$)/, "id"));
+    // An id is from the file's path, and so is the name of the page's script.
+    return scripts.map((text) =>
+      text.replace(/"?\w{8}"?(?=:a}\);$)/, "id").replace(/rest-\w{8}-[\w-]{8}/, "rest"),
+    );
   };
   expect(await site("js")).toEqual(await site("tsx"));
 });
+
+/** The rest of a page's script, which the page fetches when it's time. */
+const scriptOf = (site: Awaited<ReturnType<typeof build>>) =>
+  site.read("assets/" + site.scripts().find((name) => name.startsWith("rest-")));
 
 test("a client component with a library is fetched on its own", async () => {
   const library = {
@@ -783,7 +789,7 @@ test("a client component with a library is fetched on its own", async () => {
     "box.tsx": COUNTER.replace("Counter", "Box"),
   };
   const alone = await build({ ...library, "app/page.tsx": use('label="a"') });
-  expect(alone.read("index.html")).toMatch(/import\(.\/assets\/counter-/);
+  expect(scriptOf(alone)).toMatch(/import\(.\.\/counter-/);
   const inside = await build({
     ...library,
     "app/page.tsx": page(
@@ -791,7 +797,7 @@ test("a client component with a library is fetched on its own", async () => {
       'import { Counter } from "../counter";\nimport { Box } from "../box";',
     ),
   });
-  expect(inside.read("index.html")).toMatch(/import\(.\/assets\/counter-/);
+  expect(scriptOf(inside)).toMatch(/import\(.\.\/counter-/);
   const onRequest = await build(
     {
       ...library,
@@ -1061,24 +1067,26 @@ test.each([false, true])("build.target and build.assetsDir (workers: %s)", async
 const waiting = (start: string, name = "Counter") =>
   COUNTER.replace("Counter", name).replace(
     '"use client";',
-    `"use client";\nexport const start = "${start}";`,
+    `"use client";\nexport const hydrate = "${start}";`,
   );
 
-test("a page whose client components wait loads no Preact with itself", async () => {
-  for (const start of ["use", "idle"]) {
-    const site = await build({ "counter.tsx": waiting(start), "app/page.tsx": use('label="a"') });
+test("a page loads no Preact with itself", async () => {
+  for (const start of [undefined, "use", "visible", "idle"]) {
+    const code = start ? waiting(start) : COUNTER;
+    const site = await build({ "counter.tsx": code, "app/page.tsx": use('label="a"') });
     const html = site.read("index.html");
     expect(
       [...html.matchAll(/modulepreload" href="\/assets\/([a-z]+)-/g)].map(([, name]) => name),
     ).toEqual(["wake"]);
     expect(html).toMatch(/\(\["\/assets\/rest-\w+-[\w-]+\.js","\/assets\/runtime-/);
-    expect(site.scripts().some((name) => name.startsWith("counter-"))).toBe(true);
+    expect(html).toMatch(start ? new RegExp(`\\{"?\\w{8}"?:["\`]${start}["\`]\\}`) : /\],\{\}\)/);
+    expect(site.scripts().some((name) => name.startsWith("counter-"))).toBe(false);
   }
 });
 
-test("a page with a client component that starts with it fetches those that wait", async () => {
+test("a page with a client component that starts with it has the small ones that wait", async () => {
   const site = await build({
-    "counter.tsx": COUNTER,
+    "counter.tsx": waiting("load"),
     "box.tsx": waiting("use", "Box"),
     "app/page.tsx": page(
       '<><Counter label="a" /><Box label="b" /></>',
@@ -1087,19 +1095,60 @@ test("a page with a client component that starts with it fetches those that wait
   });
   const html = site.read("index.html");
   expect(html).toContain('href="/assets/runtime-');
-  expect(html).toMatch(/import\(.\/assets\/box-/);
-  expect(html).toMatch(/\{"?\w{8}"?:[`"]use[`"]\}/);
-  const visible = await build({
-    "counter.tsx": waiting("visible"),
-    "app/page.tsx": use('label="a"'),
-  });
-  expect(visible.read("index.html")).toContain('href="/assets/runtime-');
+  expect(html).toMatch(/"?\w{8}"?:[`"]use[`"]/);
+  expect(html).toMatch(/"?\w{8}"?:[`"]load[`"]/);
+  expect(site.scripts().some((name) => /^(counter|box|rest)-/.test(name))).toBe(false);
 });
 
-test("start is one of three strings", async () => {
+test("one that waits has its own file when it's big, with what it imports", async () => {
+  const text = Array.from({ length: 1000 }, (_, i) => Math.sin(i).toString(36)).join("");
+  const small = { "text.ts": 'export const text = "a";' };
+  const big = { "text.ts": `export const text = "${text}";` };
+  const hasFile = async (files: Record<string, string>, start?: string) => {
+    const code = start ? waiting(start) : COUNTER;
+    const site = await build({
+      ...files,
+      "counter.tsx": code
+        .replace('"use client";', '"use client";\nimport { text } from "./text";')
+        .replace("{label}", "{text}"),
+      "app/page.tsx": use('label="a"'),
+    });
+    return site.scripts().some((name) => name.startsWith("counter-"));
+  };
+  for (const start of ["use", "visible", "idle"]) {
+    expect(await hasFile(small, start)).toBe(false);
+    expect(await hasFile(big, start)).toBe(true);
+  }
+  for (const start of [undefined, "load"]) expect(await hasFile(big, start)).toBe(false);
+});
+
+test("what keeps typed text and opens dialogs is only on sites that need it", async () => {
+  const has = async (word: string, html: string, start?: string) => {
+    const site = await build({
+      "box.tsx": `"use client";
+import { useState } from "react";
+${start ? `export const hydrate = "${start}";` : ""}
+export function Box() {
+  const [on, set] = useState(false);
+  return <div onClick={() => set(!on)}>${html}</div>;
+}`,
+      "app/page.tsx": page("<Box />", 'import { Box } from "../box";'),
+    });
+    return site.scripts().some((name) => site.read("assets/" + name).includes(word));
+  };
+  for (const start of [undefined, "load"]) {
+    expect(await has("defaultSelected", "<input />", start)).toBe(true);
+    expect(await has("defaultSelected", "<b />", start)).toBe(false);
+  }
+  for (const name of ["commandFor", "commandfor"])
+    expect(await has("commandForElement", `<button ${name}="a" />`)).toBe(true);
+  expect(await has("commandForElement", "<b />")).toBe(false);
+});
+
+test("hydrate is one of four strings", async () => {
   await expect(
     build({ "counter.tsx": waiting("soon"), "app/page.tsx": use('label="a"') }),
-  ).rejects.toThrow('counter.tsx: start is "use", "visible" or "idle".');
+  ).rejects.toThrow('counter.tsx: hydrate is "use", "visible", "idle" or "load".');
 });
 
 test('a "use client" file that only calls useId is plain HTML', async () => {
@@ -1122,14 +1171,42 @@ export function Field({ label }) {
 });
 
 test("a budget fails the build when a page loads more", async () => {
-  const files = { "counter.tsx": COUNTER, "app/page.tsx": use('label="a"') };
-  await expect(build(files, { budget: { js: 1 } })).rejects.toThrow(
-    /Over the budget \(1 KB of JS\): \/ has \d+\.\d KB of JS\./,
+  const files = { "counter.tsx": waiting("load"), "app/page.tsx": use('label="a"') };
+  await expect(build(files, { budget: { js: 2 } })).rejects.toThrow(
+    /Over the budget \(2 KB of JS\): \/ has \d+\.\d KB of JS\./,
   );
   await build(files, { budget: { js: 50, css: 50 } });
+});
+
+test("a budget counts client components that could be on the screen, not those that wait", async () => {
+  const text = Array.from({ length: 3000 }, (_, i) => Math.sin(i).toString(36)).join("");
+  const site = (start: string, budget: number) => {
+    const code = start ? waiting(start) : COUNTER;
+    return build(
+      {
+        "node_modules/big/package.json": `{ "name": "big", "type": "module", "exports": "./index.js" }`,
+        "node_modules/big/index.js": `export const big = () => "${text}";`,
+        "counter.tsx": code
+          .replace('"use client";', '"use client";\nimport { big } from "big";')
+          .replace("{label}", "{big()}"),
+        "box.tsx": COUNTER.replace("Counter", "Box"),
+        "app/page.tsx": use('label="a"'),
+        "app/box/page.tsx": page('<Box label="b" />', 'import { Box } from "../../box";'),
+      },
+      { budget: { js: budget } },
+    );
+  };
+  // Preact for the box is over 2 KB, and the library over 10.
+  await expect(site("", 10)).rejects.toThrow(
+    /JS\): \/ has \d{2}\.\d KB of JS, with its client components that have no hydrate\.$/,
+  );
+  for (const start of ["use", "visible", "idle"]) {
+    await site(start, 10);
+    await expect(site(start, 2)).rejects.toThrow(/JS\): \/box has \d\.\d KB of JS, with/);
+  }
   await build(
     { "counter.tsx": waiting("use"), "app/page.tsx": use('label="a"') },
-    { budget: { js: 1 } },
+    { budget: { js: 2 } },
   );
 });
 

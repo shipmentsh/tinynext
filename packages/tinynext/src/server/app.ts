@@ -1,4 +1,4 @@
-import { bindings, dev, resizes, workers } from "virtual:tinynext/env";
+import { dev, host, resizes, server } from "virtual:tinynext/env";
 import { tagsFor } from "virtual:tinynext/tags";
 
 import type { Live } from "../client/live.js";
@@ -34,7 +34,7 @@ export function createApp(options: AppOptions) {
   async function missing({ request, url, after }: Context) {
     if (notFound)
       try {
-        return await run({ request: workers ? request : null, url, after }, async () =>
+        return await run({ request: server ? request : null, url, after }, async () =>
           document(notFound, await page(notFound, {}, url, 404)),
         );
       } catch (error) {
@@ -42,7 +42,7 @@ export function createApp(options: AppOptions) {
         if (error instanceof Redirect) return redirectTo(error);
         if (!(error instanceof NotFound)) throw error;
       }
-    const file = await bindings?.ASSETS.fetch(new URL("/404", url));
+    const file = await host?.files(new URL("/404", url));
     return new Response(file?.ok ? file.body : "Not found", {
       status: 404,
       headers: { "content-type": file?.ok ? HTML : "text/plain" },
@@ -68,23 +68,23 @@ export function createApp(options: AppOptions) {
     // The 404 page has live parts too, and is the file where there's no page.
     if (part && notFound && !(found && isBuilt)) found = [notFound, {}];
     else if (!isBuilt) return missing(context);
-    if (!found) return bindings && !dev ? bindings.ASSETS.fetch(request) : missing(context);
+    if (!found) return host && !dev ? host.files(request) : missing(context);
     const [route, params] = found;
     const reading = request.method === "GET" || request.method === "HEAD";
     if (part && (route.kind !== "page" || !reading)) return new Response(null, { status: 404 });
     if (route.shared && reading && !part) {
-      const file = await bindings!.ASSETS.fetch(request);
+      const file = await host!.files(request);
       if (file.status !== 404) return file;
     }
     if (dev && !(await isListed(routes, route, params))) return missing(context);
     if (route.kind === "route") return callRoute(route, params, context);
     if (!reading) return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
     if (route.kind === "metadata")
-      return run({ request: workers ? request : null, url, after }, async () =>
+      return run({ request: server ? request : null, url, after }, async () =>
         metadataResponse(route),
       );
     if (route.kind === "image")
-      return run({ request: workers ? request : null, url, params, after }, async () =>
+      return run({ request: server ? request : null, url, params, after }, async () =>
         draw(route, params),
       );
 
@@ -92,11 +92,11 @@ export function createApp(options: AppOptions) {
     const base = part ? 100000 : 0;
     const init: Partial<Store> = { part: !!part, nextIsland: base, nextSlot: base };
     const inStore = <T>(fn: () => Promise<T>) =>
-      run({ ...init, request: workers ? request : null, url: at, params, after }, fn);
+      run({ ...init, request: server ? request : null, url: at, params, after }, fn);
     try {
       return await inStore(async () => {
         const rendered = await page(route, params, at);
-        if (!workers && rendered.live.length) throw new ReadsRequest(rendered.reads.join(", "));
+        if (!server && rendered.live.length) throw new ReadsRequest(rendered.reads.join(", "));
         if (!part) return document(route, rendered);
         const parts: Record<string, string> = {};
         for (const id of part.get("ids")?.split(",") ?? []) {

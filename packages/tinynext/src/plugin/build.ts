@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { normalizePath } from "vite";
 import type { Plugin, Rollup, ViteBuilder } from "vite";
 
 import { toDocument } from "../document.js";
@@ -19,6 +20,7 @@ import { workerModules } from "./workers.js";
 
 const INLINE = 4096;
 const LIBRARY = /node_modules\/(?!\.)(?!(preact|preact-[\w-]+|tinynext)\/)(?!.*node_modules\/)/;
+const BIG = 8000;
 // The names any package could have are only looked for in an import.
 const REACT_19 =
   /\b(use(Optimistic|ActionState|FormStatus)|ViewTransition|addTransitionType)\b|\bimport\b[^;"']*[{,]\s*(cache(Signal)?|requestFormReset|pre(load|init)(Module)?|preconnect|prefetchDNS)\b[^;"']*["']react(-dom)?["']/;
@@ -66,8 +68,10 @@ export function build(site: Site, options: Options): Plugin {
             const { code, importedIds, dynamicallyImportedIds } = this.getModuleInfo(id)!;
             const isLibrary = LIBRARY.test(id);
             site.react19 ||= isLibrary && REACT_19.test(code ?? "");
-            if (isLibrary || !(id.includes("/node_modules/") || site.isRuntime(id)))
+            const isOwn = !(id.includes("/node_modules/") || site.isRuntime(id));
+            if (isLibrary || isOwn)
               for (const [used] of code?.matchAll(USED) ?? []) site.uses.add(used);
+            if (isOwn) site.lengths.set(site.rel(id), code?.length ?? 0);
             site.graph.set(
               site.rel(id),
               [...importedIds, ...dynamicallyImportedIds].map((one) => site.rel(one)),
@@ -122,16 +126,37 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
   const cssOf = await writeSite(site, builder, made);
   const { pages, onRequest } = plan;
   const { logger } = builder.config;
+  const paths = withoutRedundant([
+    ...routes.filter(({ file }) => onRequest.has(file)).flatMap((route) => toGlobs(route.path)),
+    ...(plan.live.size ? ["/_live"] : []),
+    ...(site.resizes ? ["/_next/image"] : []),
+    ...(site.actionFiles().size ? ["/_actions/*"] : []),
+  ]);
+  // Its sizes are printed, so it comes before those of the pages.
+  if (site.server && !site.workers) {
+    site.paths = paths.map((glob) => globToRegExp(glob).source);
+    await builder.build(builder.environments.ssr!);
+  }
+  const catchers = site.catchers();
+  const eagerOf = (script: string | null) => {
+    const eager = (site.scripts.get(script ?? "") ?? [])
+      .map((id) => site.islands.get(id)!)
+      .filter(({ id, start }) => !start && !catchers.has(id));
+    const files = new Set(eager.map(({ file, from }) => (from ? site.rel(from.file) : file)));
+    return eager.length ? (module: string) => files.has(site.rel(module)) : null;
+  };
   report(
     [
       ...pages.map((one) => ({
         path: routeOf.get(one.file)!.path,
         script: scripts.scriptOf.get(one) ?? null,
+        eager: eagerOf(scripts.scriptOf.get(one) ?? null),
         css: cssOf(one.file),
       })),
       ...[...scripts.workerScripts].map(([file, script]) => ({
         path: routeOf.get(file)!.path,
         script,
+        eager: eagerOf(script),
         css: cssOf(file),
       })),
     ],
@@ -149,17 +174,16 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
         `  ${at} has a social image without a domain. Set metadataBase in the root layout.`,
       );
 
-  const paths = withoutRedundant([
-    ...routes.filter(({ file }) => onRequest.has(file)).flatMap((route) => toGlobs(route.path)),
-    ...(plan.live.size ? ["/_live"] : []),
-    ...(site.resizes ? ["/_next/image"] : []),
-    ...(site.actionFiles().size ? ["/_actions/*"] : []),
-  ]);
-  const fits = paths.length <= MAX_RULES && paths.every((path) => path.length <= MAX_RULE);
+  const fits =
+    !site.workers || (paths.length <= MAX_RULES && paths.every((path) => path.length <= MAX_RULE));
   if (!fits)
     logger.info(
       "  The Worker answers every path but those of files, since Cloudflare can't take a rule for each of its own.",
     );
+  if (site.server && !site.workers) {
+    const { outDir } = builder.environments.ssr!.config.build;
+    logger.info(`  Run it with: node ${normalizePath(path.join(outDir, "index.js"))}`);
+  }
   const globs = fits ? paths : ["/*"];
   options.done({
     workerPaths: [...globs, ...exceptions(globs, plan.files, site.assetsDir)],
@@ -233,7 +257,7 @@ function chooseScripts(site: Site, { pages, dynamic }: Plan, routeOf: RouteOf) {
     ...[...dynamic].flatMap((file) => filesOf(routeOf.get(file)!)),
     ...[...site.islands.values()].map(({ file }) => file),
   ].filter((file) => makesSizes(site) && hasImages(site, file));
-  site.resizes = site.workers && resizing.length > 0;
+  site.resizes = site.server && resizing.length > 0;
   return { scriptOf, workerScripts, resizing };
 }
 
@@ -253,7 +277,7 @@ async function buildClient(site: Site, builder: ViteBuilder, { live }: Plan, scr
   client.config.build.rolldownOptions.input = Object.keys(input).length
     ? input
     : { empty: ids.empty };
-  // A page whose client components wait loads this first, without Preact.
+  // A page whose client components can wait loads this first, without Preact.
   if (Object.keys(input).some((name) => name.startsWith("rest-")))
     (client.config.build.rolldownOptions.output as Rollup.OutputOptions).codeSplitting = {
       groups: [{ name: "wake", test: WAKE, priority: 1 }, ...groupsOf(client)],
@@ -386,7 +410,7 @@ function checkRendered(site: Site, built: Built[]) {
   const problems: string[] = [];
   for (const { made, path: at, file } of built) {
     if (made.kind === "error") problems.push(`${at ?? file} (${file}): ${made.message}`);
-    if (site.workers) continue;
+    if (site.server) continue;
     const reads =
       made.kind === "dynamic"
         ? made.reads
@@ -395,7 +419,7 @@ function checkRendered(site: Site, built: Built[]) {
           : null;
     if (reads)
       problems.push(
-        `${at ?? file} (${file}): ${reads} needs a server. Use tinynext({ workers: true }).`,
+        `${at ?? file} (${file}): ${reads} needs a server. Use tinynext({ server: true }), or { workers: true } for Cloudflare Workers.`,
       );
   }
   if (problems.length) throw new Error(["tinynext: the build stopped.", ...problems].join("\n\n"));
@@ -449,30 +473,43 @@ function islandsOf(site: Site, route: RouteFile) {
 const hasLibrary = (site: Site, file: string) =>
   [...site.reach(file)].some((one) => one.endsWith("dist/next/dynamic.js") || LIBRARY.test(one));
 
-/** Client components that aren't in the page's script, but fetched by it. An error.tsx is fetched when one fails. */
+/** Whether a file and what it brings is more code than it takes to fetch it on its own: about 2 KB, minified and gzipped. */
+const isBig = (site: Site, file: string) =>
+  [...site.reach(file)].reduce((sum, one) => sum + (site.lengths.get(one) ?? 0), 0) > BIG;
+
+/** Client components that aren't in the page's script, but fetched by it. One that starts with the page is in it, and so is a small one that waits, since fetching it later takes another round trip. An error.tsx is fetched when one fails. */
 function findLazy(site: Site) {
   const catchers = site.catchers();
   return new Set(
     [...site.islands.values()]
-      .filter(({ id, file, start }) => start || catchers.has(id) || hasLibrary(site, file))
+      .filter(
+        ({ id, file, start }) =>
+          catchers.has(id) ||
+          (start !== "load" && (hasLibrary(site, file) || (!!start && isBig(site, file)))),
+      )
       .map(({ id }) => id),
   );
 }
 
 /** Leaves out of the loader what no page sends to a client component. */
 function setFlags(site: Site, pages: Page[]) {
+  const dynamic = !!site.dynamic?.size;
   const sends = (what: string) =>
-    !!site.dynamic?.size || pages.some(({ made }) => made.page.html.includes(`{"${what}":`));
+    dynamic || pages.some(({ made }) => made.page.html.includes(`{"${what}":`));
+  const islands = [...site.islands.values()];
   site.flags = {
     SLOTS: sends("$c"),
     ACTIONS: sends("$a"),
     TYPES: sends("$t"),
-    LAZY: site.lazy.size > 0,
+    LAZY: site.lazy.size > 0 || islands.some(({ start }) => start === "use" || start === "visible"),
     NAVIGATE: site.uses.has("onNavigate"),
     CATCH: site.catchers().size > 0,
-    IDS:
-      site.uses.has("useId") ||
-      [...site.islands.values()].some(({ file }) => hasLibrary(site, file)),
+    IDS: site.uses.has("useId") || islands.some(({ file }) => hasLibrary(site, file)),
+    FIELDS:
+      dynamic || pages.some(({ made }) => /<(?:input|textarea|select)\b/i.test(made.page.html)),
+    COMMANDS: dynamic || pages.some(({ made }) => /\scommandfor=/i.test(made.page.html)),
+    VISIBLE: islands.some(({ start }) => start === "visible"),
+    WAITS: islands.some(({ start }) => start !== "load"),
   };
 }
 

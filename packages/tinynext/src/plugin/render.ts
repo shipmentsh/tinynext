@@ -17,7 +17,11 @@ export interface Renderer {
 
 /** Runs the server code in this process. */
 export async function inNode(site: Site, builder: ViteBuilder, main: string): Promise<Renderer> {
-  const file = path.resolve(site.root, builder.environments.ssr!.config.build.outDir, main);
+  const file = path.resolve(
+    site.root,
+    builder.environments[site.renderer]!.config.build.outDir,
+    main,
+  );
   const { default: app } = (await import(pathToFileURL(file).href)) as {
     default: App;
   };

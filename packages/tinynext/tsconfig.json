@@ -10,7 +10,10 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "paths": { "virtual:tinynext/*": ["./src/virtual/*.d.ts"] },
+    "paths": {
+      "virtual:tinynext/*": ["./src/virtual/*.d.ts"],
+      "cloudflare:workers": ["./src/virtual/workers.d.ts"]
+    },
     "jsx": "react-jsx",
     "jsxImportSource": "preact"
   },

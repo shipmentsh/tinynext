@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export const start = "use";
+export const hydrate = "use";
 
 function useStarted() {
   const [started, setStarted] = useState(false);

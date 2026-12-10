@@ -20,7 +20,9 @@ export const runtime = (file: string) =>
 const DIST = normalizePath(fileURLToPath(new URL("../", import.meta.url)));
 
 export interface Options {
-  /** Adds server-rendered pages, live parts, actions and bindings, on Cloudflare Workers. */
+  /** Adds server-rendered pages, live parts, actions and API routes, on Node.js or anything that takes a fetch handler. */
+  server?: boolean;
+  /** The same on Cloudflare Workers, with bindings. An object is options of Cloudflare's plugin. */
   workers?: boolean | object;
   /** What next.config has as `images`. */
   images?: ImageOptions;
@@ -39,12 +41,12 @@ export interface Island {
   source?: string;
   importer?: string;
   from?: { file: string; name: string };
-  /** When it starts, if its file exports `start`. */
+  /** When it hydrates, if its file exports `hydrate`. */
   start?: Start;
 }
 
-/** What a client file can export as `start`. */
-export const STARTS = ["use", "visible", "idle"] as const;
+/** What a client file can export as `hydrate`. */
+export const STARTS = ["use", "visible", "idle", "load"] as const;
 export type Start = (typeof STARTS)[number];
 
 /** What the plugins know about the site they build. */
@@ -54,6 +56,8 @@ export class Site {
   outDir = "dist";
   assetsDir = "assets";
   readonly workers: boolean;
+  /** Whether there's code for each request, on Workers or elsewhere. */
+  readonly server: boolean;
   /** Client components, as the server build finds them. */
   islands = new Map<string, Island>();
   /** The modules in each stylesheet, once the server code is built. */
@@ -64,9 +68,13 @@ export class Site {
   uses = new Set<string>();
   /** Modules and what they import, once the server code is built. */
   graph = new Map<string, string[]>();
-  /** Route files the Worker needs, once the pages are rendered. */
+  /** How long the code of the site's own modules is, once the server code is built. */
+  lengths = new Map<string, number>();
+  /** Route files the server needs, once the pages are rendered. */
   dynamic: Set<string> | null = null;
-  /** Scripts and styles of the pages the Worker renders. */
+  /** RegExps of the paths the server's code answers, when there's no file. */
+  paths: string[] = [];
+  /** Scripts and styles of the pages the server renders. */
   tags: Record<string, Tags & { part?: string }> = {};
   /** Component ids, by page script. */
   scripts = new Map<string, string[]>();
@@ -81,6 +89,10 @@ export class Site {
     NAVIGATE: true,
     IDS: true,
     CATCH: true,
+    FIELDS: true,
+    COMMANDS: true,
+    VISIBLE: true,
+    WAITS: true,
   };
   /** Client components with a library or a start of their own, which the page's script fetches. */
   lazy = new Set<string>();
@@ -100,6 +112,7 @@ export class Site {
 
   constructor(readonly options: Options) {
     this.workers = !!options.workers;
+    this.server = this.workers || !!options.server;
     const configured = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY;
     this.key = configured
       ? crypto.createHash("sha256").update(configured).digest("base64")
@@ -108,7 +121,7 @@ export class Site {
 
   /** The environment whose code renders pages while building. */
   get renderer() {
-    return this.workers ? "prerender" : "ssr";
+    return this.workers || (this.server && !this.dev) ? "prerender" : "ssr";
   }
 
   isServer(environment: string) {

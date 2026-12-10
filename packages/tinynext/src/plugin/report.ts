@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 
 import type { Logger, Rollup } from "vite";
 
-/** Gzipped kilobytes a page may load with itself, past which the build fails. */
+/** Gzipped kilobytes a page may load with itself or right after, past which the build fails. */
 export interface Budget {
   js?: number;
   css?: number;
@@ -15,6 +15,8 @@ export interface Loaded {
   path: string;
   /** The page's script, as the build names it, if it has one. */
   script: string | null;
+  /** Whether a module has a client component of the page without a start, which starts right away when it's on the screen. Null when none is. */
+  eager: ((module: string) => boolean) | null;
   /** The page's style and stylesheet tags. */
   css: string;
 }
@@ -50,6 +52,19 @@ export function report(
     }
     return { now, later };
   };
+  /** What a page can load before it's idle: with itself, and for what could be on the screen. */
+  const soonOf = (script: string | null, eager: Loaded["eager"]) => {
+    const { now, later } = filesOf(script);
+    const soon = new Set(now);
+    if (eager)
+      for (const file of later) {
+        const { isEntry, name, facadeModuleId, moduleIds } = byFile.get(file)!;
+        const rest = isEntry && name === `rest-${script}`;
+        if (rest || [facadeModuleId ?? "", ...moduleIds].some(eager)) soon.add(file);
+      }
+    for (const file of soon) byFile.get(file)?.imports.forEach((one) => soon.add(one));
+    return soon;
+  };
   const css = new Map<string, number>();
   const cssOf = (tags: string) => {
     if (!css.has(tags))
@@ -64,15 +79,17 @@ export function report(
     return css.get(tags)!;
   };
 
-  const rows = new Map<string, { js: number; later: number; css: number }>();
-  for (const { path: at, script, css } of pages) {
+  const rows = new Map<string, { js: number; soon: number; later: number; css: number }>();
+  for (const { path: at, script, eager, css } of pages) {
     const { now, later } = filesOf(script);
     const sum = (files: Set<string>) => [...files].reduce((total, file) => total + sizeOf(file), 0);
-    const row = { js: sum(now), later: sum(later), css: cssOf(css) };
+    const soon = sum(soonOf(script, eager));
+    const row = { js: sum(now), soon, later: sum(later), css: cssOf(css) };
     const seen = rows.get(at) ?? row;
     // Pages of one route can show different client components, so each column keeps its largest.
     rows.set(at, {
       js: Math.max(seen.js, row.js),
+      soon: Math.max(seen.soon, row.soon),
       later: Math.max(seen.later, row.later),
       css: Math.max(seen.css, row.css),
     });
@@ -87,8 +104,13 @@ export function report(
       `  ${at.padEnd(wide)}  JS ${kb(js).padStart(8)}${later ? `, later ${kb(later)}` : ""}  CSS ${kb(css).padStart(8)}`,
     );
 
-  const over = sorted.flatMap(([at, { js, css }]) => [
-    ...(budget.js !== undefined && js > budget.js * 1024 ? [`${at} has ${kb(js)} of JS`] : []),
+  const over = sorted.flatMap(([at, { js, soon, css }]) => [
+    ...(budget.js !== undefined && soon > budget.js * 1024
+      ? [
+          `${at} has ${kb(soon)} of JS` +
+            (soon > js ? ", with its client components that have no hydrate" : ""),
+        ]
+      : []),
     ...(budget.css !== undefined && css > budget.css * 1024 ? [`${at} has ${kb(css)} of CSS`] : []),
   ]);
   if (over.length)

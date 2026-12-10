@@ -1,18 +1,29 @@
 import { Component, h, hydrate, render } from "preact";
 import type { ComponentChild, ComponentType, VNode } from "preact";
 import { createRootFragment } from "preact-root-fragment";
-import { ACTIONS, CATCH, DEV, IDS, LAZY, SLOTS, TYPES } from "virtual:tinynext/flags";
+import {
+  ACTIONS,
+  CATCH,
+  COMMANDS,
+  DEV,
+  FIELDS,
+  IDS,
+  LAZY,
+  SLOTS,
+  TYPES,
+  VISIBLE,
+  WAITS,
+} from "virtual:tinynext/flags";
 
 import { call } from "./call.js";
 import { Ids } from "./ids.js";
 import { Settled } from "./settled.js";
-import { comments, end, idle, needsNow, placeOf } from "./wake.js";
+import { comments, elements, end, hasBox, idle, NEAR, needsNow, placeOf, watch } from "./wake.js";
+import type { Place, Start } from "./wake.js";
 
 type Props = Record<string, unknown>;
 type Components = Record<string, ComponentType<Props>>;
 type Loads = Record<string, () => Promise<ComponentType<Props>>>;
-/** When a client component starts, if its file says: on first use, once it's on the screen, or when the page is idle. */
-type Start = "use" | "visible" | "idle";
 
 const components: Components = {};
 const loads: Loads = {};
@@ -172,24 +183,40 @@ function needs(data: string) {
 const load = (ids: string[]) =>
   Promise.all(ids.map(async (id) => (components[id] ??= await loads[id]!().catch(loads[id]))));
 
-/** What has no box counts, such as a dialog that's closed. */
-function onScreen(marker: Comment, last: Comment) {
-  const first = marker.nextElementSibling;
-  if (!first || first === last.nextElementSibling) return true;
-  const { top, bottom } = first.getBoundingClientRect();
-  return top < innerHeight && bottom >= 0;
-}
-
-/** Starts it once its first element is on the screen. */
-function whenSeen(marker: Comment, last: Comment, run: () => void) {
-  const first = marker.nextElementSibling;
-  if (!first || first === last.nextElementSibling) return run();
-  const observer = new IntersectionObserver((entries) => {
-    if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
-    observer.disconnect();
-    run();
+/** Whether any of its elements is on the screen. What has no box never is, as in watch. */
+const onScreen = (first: Comment, last: Comment) =>
+  elements({ first, last }).some((one) => {
+    const box = one.getBoundingClientRect();
+    return hasBox(box) && box.top < innerHeight && box.bottom >= 0;
   });
-  observer.observe(first);
+
+/** The fields that were changed before their component started, which takes them back when it does. Returns what changes them again, so the component knows. */
+function typed(place: Pick<Place, "first" | "last">) {
+  const changed = elements(place)
+    .flatMap((one) => [one, ...one.querySelectorAll("input,textarea,select")])
+    .flatMap((one) => {
+      const field = one as HTMLInputElement & HTMLSelectElement;
+      const of = field.localName;
+      const name = /^(checkbox|radio)$/.test(field.type) ? "checked" : "value";
+      let before: unknown;
+      if (of === "select") {
+        const all = [...field.options];
+        before = (all.find((option) => option.defaultSelected) ?? all[0])?.value;
+      } else if (of === "input" || of === "textarea")
+        before = name === "checked" ? field.defaultChecked : field.defaultValue;
+      else return [];
+      const now = field[name];
+      return now === before || /^(file|select-multiple)$/.test(field.type)
+        ? []
+        : [{ field: field as any, name, now }];
+    });
+  return () => {
+    for (const { field, name, now } of changed) {
+      if (field[name] !== now) field[name] = now;
+      for (const type of ["input", "change"])
+        field.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+  };
 }
 
 type Waiting = { ids: string[]; start: () => void };
@@ -218,8 +245,12 @@ export function scan() {
     const id = data.split('"')[1]!;
     if (!data.startsWith("$i") || !(components[id] || (LAZY && loads[id]))) return [];
     const last = end(marker);
-    const around = catchers.at(-1);
-    if (last) return [{ marker, last, data, id, around, seen: onScreen(marker, last) }];
+    const around = CATCH ? catchers.at(-1) : undefined;
+    const seen =
+      !WAITS ||
+      starts[id] === "load" ||
+      (starts[id] !== "idle" && !!last && onScreen(marker, last));
+    if (last) return [{ marker, last, data, id, around, seen }];
     reportError(new Error("tinynext: a client component's HTML isn't valid where it is."));
     return [];
   });
@@ -227,28 +258,37 @@ export function scan() {
     // Live parts scan again.
     marker.data = "";
     const run = () => {
+      const again = FIELDS && typed({ first: marker, last });
       const made = element(data);
       hydrate(CATCH && around ? h(Catch, { around, children: made }) : made, root(marker, last));
+      if (again) again();
     };
-    if (!LAZY) {
-      if (seen || DEV) run();
-      else void idle().then(run).catch(reportError);
-      continue;
-    }
-    const ids = needs(data);
-    const start = starts[id];
-    if (!ids.length && !start && seen) {
+    if (!LAZY && !WAITS) {
       run();
       continue;
     }
     const place = placeOf(marker, last);
+    const stops: (() => void)[] = [];
     const go = () => {
       // A live part could have replaced it meanwhile.
       if (place.started || !marker.isConnected) return;
       place.started = true;
+      if (VISIBLE) for (const stop of stops) stop();
       run();
       place.clicked?.click();
     };
+    if (!LAZY) {
+      place.use = go;
+      if (seen || DEV || place.used || (COMMANDS && needsNow(place))) go();
+      else void idle().then(go).catch(reportError);
+      continue;
+    }
+    const ids = needs(data);
+    const start = starts[id] === "load" ? undefined : starts[id];
+    if (!ids.length && !start && seen) {
+      go();
+      continue;
+    }
     let begun: Promise<void> | undefined;
     const begin = () => (begun ??= load(ids).then(go));
     place.near = () => void load(ids).catch(reportError);
@@ -256,11 +296,17 @@ export function scan() {
     // Started in the same event when it's fetched already.
     place.use = () =>
       ids.every((one) => components[one]) ? go() : void begin().catch(reportError);
-    if (place.used || needsNow(place)) first.push(begin().catch(reportError));
+    if (place.used || (COMMANDS && needsNow(place))) first.push(begin().catch(reportError));
     else if (start === "use") waiting.push(ids);
     else if (start === "idle" || (!start && !seen)) later.push({ ids, start: go });
     else if (seen) first.push(begin().catch(reportError));
-    else whenSeen(marker, last, place.use);
+    else if (VISIBLE) {
+      const whenIdle = () => void idle().then(place.use);
+      stops.push(
+        watch(place, place.near, () => {}, NEAR),
+        watch(place, place.use, whenIdle),
+      );
+    }
   }
   if (LAZY && (later.length || waiting.length))
     void Promise.all(first)
@@ -273,9 +319,7 @@ export function scan() {
 
 export function start(own: Components, lazy?: Loads, starting?: Record<string, Start>) {
   Object.assign(components, own);
-  if (LAZY) {
-    Object.assign(loads, lazy);
-    Object.assign(starts, starting);
-  }
+  if (WAITS) Object.assign(starts, starting);
+  if (LAZY) Object.assign(loads, lazy);
   scan();
 }

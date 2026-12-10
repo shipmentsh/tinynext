@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export const start = "visible";
+export const hydrate = "visible";
 
 export function Seen() {
   const [started, setStarted] = useState(false);

@@ -7,7 +7,7 @@ import type { Plugin, PluginOption, UserConfig } from "vite";
 
 import { build } from "./build.js";
 import { rewrites } from "./compat.js";
-import { reloader, reloads, serveCss, serveNode, shared } from "./dev.js";
+import { previewNode, reloader, reloads, serveCss, serveNode, shared } from "./dev.js";
 import { directives } from "./directives.js";
 import { fonts } from "./fonts.js";
 import { images } from "./images.js";
@@ -76,7 +76,7 @@ async function cssTarget({ build }: UserConfig) {
 /** What this process has from a site's .env files. */
 const fromFiles = new Map<string, string>();
 
-/** Next.js App Router files on Preact: static pages, with Cloudflare Workers as an option. */
+/** Next.js App Router files on Preact: static pages, with a server or Cloudflare Workers as an option. */
 export default function tinynext(options: Options = {}): PluginOption[] {
   const site = new Site(options);
   const worker = site.workers ? workers(site) : null;
@@ -116,6 +116,9 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       const resolve = {
         conditions: ["tinynext", ...(site.workers ? [] : defaultServerConditions)],
       };
+      site.outDir = user.build?.outDir ?? "dist";
+      const { outDir } = site;
+      const onNode = site.server && !site.workers;
       const targetCss = command === "build" ? await cssTarget(user) : undefined;
       const ssr = {
         resolve,
@@ -127,23 +130,43 @@ export default function tinynext(options: Options = {}): PluginOption[] {
             include: [...PREACT, "preact/devtools", "tinynext > preact-render-to-string"],
           },
         }),
-        ...(!site.workers && {
-          resolve: { ...resolve, noExternal: true as const },
-          build: {
-            outDir: ".tinynext",
-            emitAssets: true,
-            copyPublicDir: false,
-            ...(targetCss !== undefined && { cssTarget: targetCss }),
-            rolldownOptions: {
-              input: { index: ids.app },
-              // A second build in this process imports its own.
-              output: { entryFileNames: "[name]-[hash].js" },
-            },
+      };
+      // Those with binaries can't be in the server's code, so a site lists them here.
+      const external = [user.ssr?.external, user.environments?.ssr?.resolve?.external]
+        .flat()
+        .filter((one) => typeof one === "string");
+      const inNode = { resolve: { ...resolve, external, noExternal: true as const } };
+      /** Renders the pages while building. */
+      const renderer = {
+        ...inNode,
+        build: {
+          outDir: ".tinynext",
+          emitAssets: true,
+          copyPublicDir: false,
+          ...(targetCss !== undefined && { cssTarget: targetCss }),
+          rolldownOptions: {
+            input: { index: ids.app },
+            // A second build in this process imports its own.
+            output: { entryFileNames: "[name]-[hash].js" },
           },
-        }),
+        },
+      };
+      /** What's deployed. */
+      const deployed = {
+        ...inNode,
+        define: { "process.env.NODE_ENV": JSON.stringify("production") },
+        build: {
+          outDir: path.join(outDir, "server"),
+          copyPublicDir: false,
+          target: "node24",
+          rolldownOptions: {
+            input: { index: ids.server, handler: ids.handler },
+            output: { entryFileNames: "[name].js" },
+          },
+        },
       };
       return {
-        appType: isPreview && !site.workers ? "mpa" : "custom",
+        appType: isPreview && !site.server ? "mpa" : "custom",
         builder: {},
         resolve: { dedupe: ["preact"], tsconfigPaths: true },
         optimizeDeps: shared(OURS),
@@ -154,13 +177,17 @@ export default function tinynext(options: Options = {}): PluginOption[] {
             .map(([name, value]) => [`process.env.${name}`, JSON.stringify(value)]),
         ),
         environments: {
-          ssr,
+          ssr: site.workers
+            ? ssr
+            : { ...ssr, ...(onNode && command === "build" ? deployed : renderer) },
+          ...(onNode && command === "build" && { prerender: renderer }),
           ...(site.workers &&
             command === "build" && {
               prerender: { resolve, build: { emitAssets: true, cssTarget: targetCss } },
             }),
           client: {
             build: {
+              ...(onNode && { outDir: path.join(outDir, "client") }),
               rolldownOptions: {
                 input: ids.empty,
                 preserveEntrySignatures: "exports-only" as const,
@@ -194,18 +221,27 @@ export default function tinynext(options: Options = {}): PluginOption[] {
     },
     configResolved(resolved) {
       site.root = resolved.root;
-      ({ outDir: site.outDir, assetsDir: site.assetsDir } = resolved.environments.client!.build);
+      const { outDir, assetsDir } = resolved.environments.client!.build;
+      site.assetsDir = assetsDir;
+      // With a server, the files are in a folder of it.
+      if (!site.server || site.workers) site.outDir = outDir;
       if (!site.dev) site.routes(true);
     },
     resolveId: {
       filter: {
-        id: /^(virtual:tinynext\/|next\/|(server|client)-only$|preact\/(compat|jsx-runtime)$|takumi-js$)/,
+        id: /^(virtual:tinynext\/|next\/|(server|client)-only$|preact\/(compat|jsx-runtime)$|takumi-js$|sharp$)/,
       },
       handler(id, importer) {
         const server = site.isServer(this.environment.name);
-        // It finds its own binary.
-        if (id === "takumi-js" && !site.workers)
-          return { id: import.meta.resolve(id), external: "absolute" };
+        // They find their own binaries. What's deployed has another node_modules, with tinynext in it.
+        if (id === "takumi-js" || id === "sharp") {
+          if (site.workers || !server) return;
+          const own = id === "takumi-js" || site.isRuntime(importer ?? "");
+          if (!own) return { id, external: true };
+          return site.server && !site.dev && this.environment.name === "ssr"
+            ? { id: `tinynext/${id}`, external: true }
+            : { id: import.meta.resolve(id), external: "absolute" };
+        }
         const name = id.startsWith("next/") ? id.slice(5).replace(/\.js$/, "") : null;
         if (site.dev && id.startsWith(ids.library(""))) {
           const source = id.slice(ids.library("").length);
@@ -281,6 +317,10 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       });
       if (!site.workers) return () => serveNode(server);
       return;
+    },
+    async configurePreviewServer(server) {
+      if (site.server && !site.workers)
+        await previewNode(server, path.resolve(site.root, site.outDir));
     },
     hotUpdate({ type, file, modules }) {
       const { name, moduleGraph, hot } = this.environment;

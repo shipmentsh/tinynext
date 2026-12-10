@@ -1,4 +1,4 @@
-import { workers } from "virtual:tinynext/env";
+import { server } from "virtual:tinynext/env";
 
 import { metadataFiles } from "./metadata-files.js";
 import { NextRequest, buildRequest } from "./request.js";
@@ -38,7 +38,7 @@ export async function callRoute(route: Route, params: Params, { request, url, af
       status: method === "OPTIONS" ? 204 : 405,
       headers: { allow: METHODS.filter((name) => allows(name)).join(", ") },
     });
-  const own = workers ? request : null;
+  const own = server ? request : null;
   return run({ request: own, url, after, writable: true }, async () => {
     try {
       const asked = own ? new NextRequest(own) : buildRequest(url);

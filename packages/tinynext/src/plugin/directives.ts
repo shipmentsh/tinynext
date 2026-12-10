@@ -79,13 +79,13 @@ const isPlain = (program: { body: Node[] }) =>
       : node.type !== "ExpressionStatement" || node.directive,
   );
 
-/** What a client file exports as `start`, which only a string can be. */
-function startOf(body: Node[]): string | null | undefined {
+/** What a client file exports as `hydrate`, which only a string can be. */
+function hydrateOf(body: Node[]): string | null | undefined {
   for (const node of body) {
     if (node.type !== "ExportNamedDeclaration" || node.declaration?.type !== "VariableDeclaration")
       continue;
     for (const { id, init } of node.declaration.declarations as Node[])
-      if (id.name === "start") return typeof init?.value === "string" ? init.value : null;
+      if (id.name === "hydrate") return typeof init?.value === "string" ? init.value : null;
   }
 }
 
@@ -128,9 +128,9 @@ export function directives(site: Site): Plugin {
             this.error(`${file}: a "use client" file can't have "use server". Import the action.`);
           if (!server || (!site.dev && isPlain(ast as never))) return;
           rejectExportAll("use client");
-          const start = startOf(body as never);
+          const start = hydrateOf(body as never);
           if (start !== undefined && !STARTS.includes(start as Start))
-            this.error(`${file}: start is "use", "visible" or "idle".`);
+            this.error(`${file}: hydrate is "use", "visible", "idle" or "load".`);
           const { output } = transformWrapExport(blank(code, body as never), ast as never, {
             filter: (name) => /^[A-Z]/.test(name) || name === "default",
             runtime(value, name) {
@@ -152,8 +152,10 @@ export function directives(site: Site): Plugin {
 
         const action = (name: string) => JSON.stringify(`${hash(file)}/${name}`);
         const needsServer = () => {
-          if (!site.workers)
-            this.error(`${file}: "use server" needs a server. Use tinynext({ workers: true }).`);
+          if (!site.server)
+            this.error(
+              `${file}: "use server" needs a server. Use tinynext({ server: true }), or { workers: true } for Cloudflare Workers.`,
+            );
         };
         const registered = `import { registerAction as $$action } from ${JSON.stringify(runtime("server/actions"))};\n`;
 

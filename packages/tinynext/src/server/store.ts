@@ -75,7 +75,9 @@ export class ReadsRequest extends Error {
   /** Whether a Suspense has it. */
   reached = false;
   constructor(readonly what: string) {
-    super(`${what} needs a server. Use tinynext({ workers: true }).`);
+    super(
+      `${what} needs a server. Use tinynext({ server: true }), or { workers: true } for Cloudflare Workers.`,
+    );
   }
   get $$typeof() {
     this.reached = true;

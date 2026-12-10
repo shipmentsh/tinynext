@@ -1,10 +1,10 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import type {
   DepOptimizationOptions,
   EnvironmentModuleNode,
+  PreviewServer,
   Rolldown,
   RunnableDevEnvironment,
   ViteDevServer,
@@ -12,6 +12,8 @@ import type {
 
 import { RETRY } from "../document.js";
 import type { App } from "../server/app.js";
+import { listener, send, toRequest } from "../server/node.js";
+import type { Handler } from "../server/node.js";
 import type { Site } from "./site.js";
 import { DROPPED } from "./virtual.js";
 
@@ -66,35 +68,16 @@ export function serveNode(server: ViteDevServer) {
     void (async () => {
       const { runner } = server.environments.ssr as RunnableDevEnvironment;
       const { default: app } = await runner.import<{ default: App }>("virtual:tinynext/app");
-      await send(response, await app.fetch(toRequest(request)), request.method === "HEAD");
+      await send(request, response, await app.fetch(toRequest(request)));
     })().catch(next);
   });
 }
 
-function toRequest(request: IncomingMessage) {
-  const { originalUrl } = request as IncomingMessage & { originalUrl?: string };
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(request.headers))
-    if (typeof value === "string" && !name.startsWith(":")) headers.set(name, value);
-  const body = request.method !== "GET" && request.method !== "HEAD";
-  return new Request(new URL(originalUrl ?? request.url!, `http://${request.headers.host}`), {
-    method: request.method!,
-    headers,
-    ...(body && { body: Readable.toWeb(request) as ReadableStream, duplex: "half" as const }),
-  });
-}
-
-async function send(response: ServerResponse, from: Response, head = false) {
-  response.statusCode = from.status;
-  response.setHeaders(from.headers);
-  // The browser may have left.
-  if (response.destroyed || head) {
-    await from.body?.cancel();
-    if (!response.destroyed) response.end();
-    return;
-  }
-  if (from.body) await pipeline(Readable.fromWeb(from.body as never), response);
-  else response.end();
+/** Serves the built site with its own code, as `node dist/server/index.js` does. */
+export async function previewNode({ middlewares }: PreviewServer, outDir: string) {
+  const file = path.join(outDir, "server/handler.js");
+  const { default: handler } = (await import(pathToFileURL(file).href)) as { default: Handler };
+  middlewares.use(listener(handler).listen);
 }
 
 /** Reloads pages once the server has dropped its old code, which a Worker does in its own time. */

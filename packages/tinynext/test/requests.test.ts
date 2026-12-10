@@ -4,7 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 
 vi.mock("virtual:tinynext/env", () => ({
   dev: false,
-  workers: false,
+  server: false,
   key: crypto.randomBytes(32).toString("base64"),
 }));
 

@@ -54,8 +54,11 @@ export async function build(
   );
   await builder.buildApp();
   const worker = path.join(dir, ".cloudflare/output/v1/workers/default");
-  const out = options.workers ? path.join(worker, "assets") : path.join(dir, "dist");
+  const out = options.workers
+    ? path.join(worker, "assets")
+    : path.join(dir, options.server ? "dist/client" : "dist");
   return {
+    dir,
     bundle: () =>
       fs
         .globSync(path.join(worker, "bundle/**/*.js"))

@@ -9,6 +9,9 @@ import { hash } from "./sources.js";
 const PREFIX = "virtual:tinynext/";
 export const ids = {
   worker: PREFIX + "worker",
+  /** What Node.js and others run: the site's handler, and a server with it. */
+  handler: PREFIX + "handler",
+  server: PREFIX + "server",
   prerender: PREFIX + "prerender",
   app: PREFIX + "app",
   empty: PREFIX + "empty",
@@ -42,6 +45,15 @@ export function loadVirtual(site: Site, id: string, environment: string): string
   switch (name) {
     case "worker":
       return `export { default } from "virtual:tinynext/app";`;
+    case "handler":
+      return `import app from "virtual:tinynext/app";
+import { serve } from ${text(runtime("server/files"))};
+export default serve(app, import.meta.url, [${site.paths.map((one) => `new RegExp(${text(one)})`).join(", ")}]);`;
+    case "server":
+      // A file of its own, which finds the site's beside it.
+      return `import { start } from ${text(runtime("server/node"))};
+const { default: handler } = await import(/* @vite-ignore */ new URL("handler.js", import.meta.url).href);
+start(handler);`;
     case "prerender":
       return `import app from "virtual:tinynext/app";
 export default {
@@ -63,10 +75,8 @@ export default {
     }
     case "env":
       return [
-        site.workers
-          ? `export { env as bindings } from "cloudflare:workers";`
-          : `export const bindings = null;`,
-        `export const dev = ${site.dev}, workers = ${site.workers}, usesParams = ${all || site.uses.has("useParams")}, resizes = ${site.resizes};`,
+        hostCode(site, environment),
+        `export const dev = ${site.dev}, server = ${site.server}, usesParams = ${all || site.uses.has("useParams")}, resizes = ${site.resizes};`,
         // Never in the browser's code.
         `export const key = ${text(environment === "client" ? "" : site.key)};`,
       ].join("\n");
@@ -82,7 +92,7 @@ export default {
         extension: formats[0]!.split("/")[1],
         assets: `/${site.assetsDir}/`,
         unoptimized: unoptimized || site.dev,
-        strings: site.workers || site.isServer(environment),
+        strings: site.server || site.isServer(environment),
       }).map(([key, value]) => `export const ${key} = ${text(value)};`);
       const own = loader
         ? `export { default as loader } from ${at(loader)};`
@@ -153,6 +163,14 @@ ${site.dev ? hot : ""}`;
   }
 }
 
+function hostCode(site: Site, environment: string) {
+  if (site.workers && site.isServer(environment))
+    return `export { host } from ${text(runtime("server/workers"))};`;
+  if (site.server && !site.dev && environment === "ssr")
+    return `export { host } from ${text(runtime("server/files"))};`;
+  return "export const host = null;";
+}
+
 /** The params in the paths of root layouts. */
 const rootParams = (site: Site) => [
   ...new Set(
@@ -171,7 +189,7 @@ const libraryCode = (site: Site, source: string) =>
     .map(({ id, from }) => `export { ${from!.name} as C${id} } from ${text(from!.file)};`)
     .join("\n");
 
-/** The browser's entry: the loader with these client components. With the script's key, and only client components that wait, it's a smaller script that fetches the rest when it's time. */
+/** The browser's entry: the loader with these client components. With the script's key, and no client component that has to start with the page, it's a smaller script that fetches the rest when it's time. */
 function pageCode(site: Site, islands: string[], key?: string) {
   const all = islands.map((id) => site.islands.get(id)!).filter(Boolean);
   const own = all.filter(({ id }) => !site.lazy.has(id));
@@ -184,32 +202,28 @@ function pageCode(site: Site, islands: string[], key?: string) {
   const { instrumentation } = site.routes();
   const first = instrumentation ? `import ${text("/" + instrumentation)};\n` : "";
   if (!islands.length) return first;
+  const starts = Object.fromEntries(all.flatMap(({ id, start }) => (start ? [[id, start]] : [])));
   if (key && waits(site, islands))
     return (
       first +
-      `import { wake } from ${text(runtime("client/wake"))};\nwake(${text(`tinynext:rest/${key}`)});\n`
+      `import { wake } from ${text(runtime("client/wake"))};\nwake(${text(`tinynext:rest/${key}`)}, ${text(starts)});\n`
     );
-  const starts = Object.fromEntries(lazy.flatMap(({ id, start }) => (start ? [[id, start]] : [])));
   return [
     first + `import { start } from ${text(runtime("client/loader"))};`,
     site.dev ? `import ${text(runtime("client/forms"))};` : "",
     ...own.map((one, i) => `import { ${name(one).split(".")[0]} as C${i} } from ${from(one)};`),
     `start({ ${own.map((one, i) => `${text(one.id)}: ${name(one).replace(/^\w+/, "C" + i)}`).join(", ")} }`,
-    lazy.length ? `, { ${lazy.map(load).join(", ")} }` : "",
+    lazy.length || Object.keys(starts).length ? `, { ${lazy.map(load).join(", ")} }` : "",
     Object.keys(starts).length ? `, ${text(starts)}` : "",
     ");\n",
   ].join("\n");
 }
 
-/** Whether every client component of a page's script waits to be used or for the page to be idle. Its script then has only what fetches the rest. */
+/** Whether no client component of a page's script has to start with the page. Its script then has only what fetches the rest. */
 export function waits(site: Site, islands: string[]) {
   const catchers = site.catchers();
   const own = islands.filter((id) => !catchers.has(id));
-  return (
-    !site.dev &&
-    own.length > 0 &&
-    own.every((id) => /^(use|idle)$/.test(site.islands.get(id)?.start ?? ""))
-  );
+  return !site.dev && own.length > 0 && own.every((id) => site.islands.get(id)?.start !== "load");
 }
 
 const devTags = `export function tagsFor(route, page) {

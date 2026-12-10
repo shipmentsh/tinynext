@@ -45,7 +45,7 @@ export default defineConfig({
   pack: [
     {
       ...pack,
-      entry: { "plugin/index": "src/plugin/index.ts" },
+      entry: { "plugin/index": "src/plugin/index.ts", cli: "src/cli.ts" },
       platform: "node",
       fixedExtension: false,
       // The compilers of "use client" and "use server" are bundled: their package needs React.
@@ -60,7 +60,7 @@ export default defineConfig({
         "src/next/*.ts",
         "src/client/{loader,wake,live,call,forms,jsx,ids,react,compat,compat18,preload}.ts",
         "src/client/next/*.ts",
-        "src/server/{app,actions,islands,react,compat}.ts",
+        "src/server/{app,actions,islands,react,compat,files,node,workers}.ts",
       ],
       platform: "neutral",
       unbundle: true,

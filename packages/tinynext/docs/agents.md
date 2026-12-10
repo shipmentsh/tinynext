@@ -7,7 +7,7 @@ The full reference behind the README, for agents that write a site on tinynext. 
 - The `react` and `next` packages aren't installed and don't need to be. Their imports (`react`, `next/link`, `next/image`, `next/font/google`, …) get Preact and tinynext.
 - Pages are static HTML. Put `"use client"` only in the small components that need the browser, not in pages: each one adds JavaScript.
 - `vite.config.ts` has the options, as there's no `next.config`.
-- Cookies, headers, server actions and other code for each request need Cloudflare Workers: `tinynext({ workers: true })`. Read them in a component inside `<Suspense>` and the rest of the page stays static.
+- Cookies, headers, server actions and other code for each request need a server: `tinynext({ server: true })` for Node.js and others, or `tinynext({ workers: true })` for Cloudflare Workers. Read them in a component inside `<Suspense>` and the rest of the page stays static.
 - The build says when a site uses something that isn't supported. Change the site to what is.
 - After a change, run `npm run check` (formatting, lint and types) and `npm run build`.
 
@@ -85,7 +85,7 @@ export default function Page() {
 }
 ```
 
-Then `vite dev`, `vite build` and `vite preview`. The site is in `dist/`, or in `.cloudflare/output/` with Workers. Git ignores those and `.tinynext/`. With Vite+, it's `vp` instead of `vite`, and `vite-plus` instead of `vite` in the config.
+Then `vite dev`, `vite build` and `vite preview`. The site is in `dist/`, with a server in `dist/client/` and `dist/server/`, and with Workers in `.cloudflare/output/`. Git ignores those and `.tinynext/`. With Vite+, it's `vp` instead of `vite`, and `vite-plus` instead of `vite` in the config.
 
 `react` and `next` aren't installed: their imports get Preact and tinynext. The types are React's own, which are there for editors, and tinynext's for `next`. React's also list what doesn't exist here, such as `Activity`, and the build says so when a site uses it.
 
@@ -95,17 +95,20 @@ A file that starts with `"use client"` runs in the browser too. Props can be pla
 
 Only the components a page renders are in its script. A `"use client"` file without state, effects, handlers or anything else for the browser is left as plain HTML, and so is one that only uses `useId`. A component that uses a library or `next/dynamic` is fetched on its own: what's on the screen first, then the rest in the page's order.
 
-A file can say when its components start, with `export const start`:
+A file can say when its components hydrate, with `export const hydrate`:
 
 | | |
 | --- | --- |
 | `"use"` | When it's used. Its script is fetched when the page is idle, or sooner when the pointer is over it, and it starts on a press, focus or key. A click before then counts. |
-| `"visible"` | Once it's on the screen. |
+| `"visible"` | Once it's on the screen. Its script is fetched 200 pixels before. |
 | `"idle"` | When the page is idle, after the rest. |
+| `"load"` | With the page, wherever it is. |
 
-Without one, a component on the screen starts with the page, and the rest when the page is idle. A page whose components are all `"use"` or `"idle"` loads about 1 KB of JavaScript with itself, and Preact comes later. Buttons with `commandfor` open dialogs and popovers without JavaScript, so in a browser that doesn't have it yet, a component with one starts with the page. In dev, every component starts with the page. Next.js and vinext don't read `start`.
+That's when it starts. Its code is in the page's script when it's small, since fetching it later takes another round trip. With a library, or more than about 2 KB of its own gzipped, it's fetched at the times above.
 
-The build prints the JavaScript and CSS each page loads with itself and later, gzipped. `tinynext({ budget: { js: 20, css: 10 } })`, in KB, stops it when a page loads more with itself.
+Without one, a component on the screen starts as soon as its code is there, and the rest when the page is idle. One without a box, such as a closed dialog, counts as the rest. A page loads about 1 KB of JavaScript with itself, which fetches Preact once a component needs it. When all of them are `"visible"`, that's never for a visitor who doesn't scroll to one. A page with a `"load"` component has Preact with itself, which saves a round trip, so it's for what is typed in or dragged straight away. Buttons with `commandfor` open dialogs and popovers without JavaScript, so in a browser that doesn't have it yet, a component with one starts with the page. In dev, every component starts with the page. Next.js and vinext don't read `hydrate`.
+
+The build prints the JavaScript and CSS each page loads with itself and later, gzipped. `tinynext({ budget: { js: 20, css: 10 } })`, in KB, stops it when a page loads more. Components without `hydrate` count with all they bring, since they could be on the screen, and those with `"use"`, `"visible"` or `"idle"` don't, unless they're small and in the script of one that does.
 
 Server components can use a package's client components straight away, such as `ThemeProvider` from `next-themes` or Base UI's `Accordion.Root`. shadcn's components work as they are.
 
@@ -113,14 +116,10 @@ React libraries work, through `preact/compat`, which is in a page's JavaScript o
 
 `useSearchParams()` is empty in the HTML, which is the same for everyone, and has its values once the browser has the page.
 
-## Cloudflare Workers
-
-```bash
-npm install -D "@cloudflare/vite-plugin@^2.0.0-rc.9" cf
-```
+## Server
 
 ```ts
-export default defineConfig({ plugins: [tinynext({ workers: true })] });
+export default defineConfig({ plugins: [tinynext({ server: true })] });
 ```
 
 | Feature | How |
@@ -129,9 +128,43 @@ export default defineConfig({ plugins: [tinynext({ workers: true })] });
 | Page rendered for each request | Read one of those outside `<Suspense>`, have a `[param]` folder without `generateStaticParams`, or export `dynamic = "force-dynamic"` |
 | Server actions | A file that starts with `"use server"`, or a function in a server component that does. Such a function can't use variables of the function around it: pass them with `bind`. Values bound on the server are signed, so the browser can't change them, but they're in the page, so don't bind secrets. Each build signs with a new key, so a page open from before a deploy loads again when it calls one; to keep the key, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in the environment of the build, not in `.env`. Arguments from the browser can be anything, so check them in the action. Arguments and results are plain JSON, up to 1 MB. One that sets a cookie or calls `revalidatePath` or `refresh` loads the page again, so what it returns isn't shown. There's no cache, so `revalidatePath` can only name that page, or a layout around it. Forms work without JavaScript, except that they don't show `useActionState`'s result |
 | API routes | `route.ts` with any method. A `GET` that doesn't read the request is built as a file, unless it exports `dynamic = "force-dynamic"` |
-| Bindings | `import { env } from "cloudflare:workers"`, also while building |
 
-Bindings and the Worker's name are in `cloudflare.config.ts`. Pages the build rendered never reach the Worker, and a site with nothing to run on one is deployed without it. Deploy with `cf deploy`.
+Pages the build rendered are files, which are served without running any of the site's code.
+
+### Node.js and others
+
+`vite build` makes `dist/client/`, with the files, and `dist/server/`, with the code. `tinynext start` (or `npm run start`, which runs `node dist/server/index.js`) serves both, and `vite preview` does too.
+
+| | |
+| --- | --- |
+| Address | `PORT`, or 3000, on every address unless `HOST` is one. `HOSTNAME` isn't read, since containers have their own name in it |
+| Environment | What the process has. `.env` files are read in dev, while building and in `vite preview`, so in production it's `node --env-file=.env dist/server/index.js` |
+| Files | With ETags, ranges and gzip, and `public/_headers` and `public/_redirects` work as on Cloudflare. Files in `assets/` are cached for a year |
+| Stopping | On `SIGTERM` and `SIGINT` it ends the requests it has and what's in `after()`, for up to 10 seconds |
+| Proxies | `x-forwarded-proto` says whether the URL is https. The proxy has to pass on the `Host` header |
+
+`dist/` is all it needs, so a container can have just that. The exception is a site that resizes images or draws social images on request: those use packages with binaries, so it needs `node_modules` with tinynext for the system it runs on. So do packages the site leaves out of its code, which those with binaries of their own have to be: `ssr: { external: ["better-sqlite3"] }` in the Vite config.
+
+```dockerfile
+FROM node:24-slim
+WORKDIR /site
+COPY dist dist
+CMD ["node", "dist/server/index.js"]
+```
+
+`dist/server/handler.js` has the site as `export default { fetch(request) }`. `bun dist/server/handler.js` serves it, and a server of your own can call its `fetch`. It reads files with Node's modules, so it's for hosts that have those. Without `dist/client/` beside it, it only renders, for where something else serves the files.
+
+### Cloudflare Workers
+
+```bash
+npm install -D "@cloudflare/vite-plugin@^2.0.1" cf
+```
+
+```ts
+export default defineConfig({ plugins: [tinynext({ workers: true })] });
+```
+
+It's the same as `server`, with no server to run. `import { env } from "cloudflare:workers"` has the bindings, also while building. Bindings and the Worker's name are in `cloudflare.config.ts`. Pages the build rendered never reach the Worker, and a site with nothing to run on one is deployed without it. Deploy with `cf deploy`.
 
 A Worker of your own, as that file's `entrypoint`, answers what it likes and gives the rest to the site. Its Durable Objects and other exports are its own too:
 
@@ -154,7 +187,7 @@ A Vite plugin can say all of this for a site: its `api.tinynext.workers` is opti
 
 `next/image` works as in Next.js. The build makes the sizes pages ask for with Sharp, as WebP files beside the page, and those of other sites in `remotePatterns` too, so visitors get them from the site. They're as they were when it was built. In dev the originals are shown. Options are Next's `images`, in `tinynext({ images: { remotePatterns: [...] } })`: `remotePatterns`, `deviceSizes`, `imageSizes`, `qualities`, `formats`, `unoptimized` and `loaderFile`, for a service such as Cloudinary. The build uses the first format.
 
-Pages rendered for each request and client components can ask for images the build doesn't know, such as one from a database. With Workers, `/_next/image` resizes those with Cloudflare Images, unless there's a `loaderFile`. It's free for 5,000 images a month (each size is one) and then $0.50 per 1,000. A site without such pages never uses it. Without Workers, a client component's image has its original when its `src` is a string and the page didn't render it.
+Pages rendered for each request and client components can ask for images the build doesn't know, such as one from a database. With a server, `/_next/image` resizes those, unless there's a `loaderFile`. `server` does it with Sharp, and keeps up to 64 MB of them in memory. Workers do it with Cloudflare Images, which is free for 5,000 images a month (each size is one) and then $0.50 per 1,000. A site without such pages never uses it. Without a server, a client component's image has its original when its `src` is a string and the page didn't render it.
 
 `next/font/google` and `next/font/local` are only CSS: the build downloads the files, so visitors ask Google for nothing, and makes a fallback with the same size so text doesn't move. Options are written out in the call, which is at the top of a file.
 
@@ -166,8 +199,8 @@ Pages rendered for each request and client components can ask for images the bui
 
 | | |
 | --- | --- |
-| Files | `layout`, `template`, `page`, `not-found` in `app/` itself, `error` (when a client component fails, and on Workers when the page does), `loading` (for Workers), `route`, `instrumentation-client`, `sitemap`, `robots`, `manifest`, `page.mdx`, icons and social images as files or code, groups, dynamic and catch-all segments, in `app/` or `src/app/` |
-| Exports | `metadata`, `generateMetadata`, `viewport`, `generateViewport`, `generateStaticParams`, `dynamic`: `"force-dynamic"` (for Workers), `"force-static"` and `"error"` |
+| Files | `layout`, `template`, `page`, `not-found` in `app/` itself, `error` (when a client component fails, and with a server when the page does), `loading` (with a server), `route`, `instrumentation-client`, `sitemap`, `robots`, `manifest`, `page.mdx`, icons and social images as files or code, groups, dynamic and catch-all segments, in `app/` or `src/app/` |
+| Exports | `metadata`, `generateMetadata`, `viewport`, `generateViewport`, `generateStaticParams`, `dynamic`: `"force-dynamic"` (with a server), `"force-static"` and `"error"` |
 | Modules | `next/link`, `next/form`, `next/script`, `next/image`, `next/font/google`, `next/font/local`, `next/og`, `next/dynamic`, `next/navigation`, `next/error`, `next/root-params`, `next/headers`, `next/cache` (`revalidatePath`, `refresh`), `next/server`, `server-only`, `client-only` |
 | React | Hooks, `Suspense`, `cache`, `useActionState`, `useFormStatus`, `useOptimistic`, `ViewTransition`, resource hints such as `preload`, and `preact/compat`. `formAction` with functions and server actions. In server components, `<title>`, `<meta>`, `<link>`, async scripts, and styles with `precedence` move to the head, and each is there once |
 | Styles | Anything Vite has: CSS, CSS Modules, Tailwind's plugin, Sass |
@@ -184,4 +217,4 @@ Navigation is the browser's own: every link loads a page, and the browser fetche
 
 `<ViewTransition>` becomes the browser's own view transitions between pages, with no JavaScript. Elements with the same `name` on two pages turn into each other, and the rest fades. `share`, `enter`, `exit` and `default` are classes to style in CSS, such as `::view-transition-group(.morph)`. It's for going from one page to another: `update` and changes inside a page do nothing. Chrome, Edge and Safari have it, and other browsers just show the next page.
 
-The build prints the pages that are rendered on request and why. On a site without Workers, such a page stops it.
+The build prints the pages that are rendered on request and why. On a site without a server, such a page stops it.

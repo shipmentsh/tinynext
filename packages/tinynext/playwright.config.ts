@@ -14,6 +14,22 @@ const edited = [
   { name: "workers", port: 4750 },
 ];
 const dev = "vp dev --strictPort --port";
+/** The Workers site, with what's in test/server instead, on Node. */
+const onNode = [
+  {
+    name: "server",
+    mode: "build",
+    port: 4760,
+    command: "vp build && PORT=4760 node dist/server/index.js #",
+  },
+  {
+    name: "server-preview",
+    mode: "build",
+    port: 4761,
+    command: "vp build && vp preview --strictPort --port",
+  },
+  { name: "server", mode: "dev", port: 4762, command: dev },
+];
 const runs = [
   ...sites.flatMap(({ name, port }) => [
     {
@@ -34,6 +50,11 @@ const runs = [
     dir: "edits",
     spec: "edits",
   })),
+  ...onNode.map((run) => ({
+    ...run,
+    dir: "edits",
+    spec: "workers",
+  })),
 ];
 const chosen = runs.filter(
   ({ name, mode }) => !process.env.ONLY || `${name} ${mode}`.includes(process.env.ONLY),
@@ -41,14 +62,18 @@ const chosen = runs.filter(
 
 // The config is read by every worker too, which must leave the copies alone.
 if (!process.env.TEST_WORKER_INDEX)
-  for (const { name, dir } of chosen)
-    if (dir === "edits") {
-      fs.rmSync(`test/edits/${name}`, { recursive: true, force: true });
-      fs.cpSync(`test/sites/${name}`, `test/edits/${name}`, {
-        recursive: true,
-        verbatimSymlinks: true,
-      });
-    }
+  for (const name of new Set(chosen.filter(({ dir }) => dir === "edits").map(({ name }) => name))) {
+    const to = `test/edits/${name}`;
+    fs.rmSync(to, { recursive: true, force: true });
+    fs.cpSync(`test/sites/${name.startsWith("server") ? "workers" : name}`, to, {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
+    if (!name.startsWith("server")) continue;
+    fs.cpSync("test/server", to, { recursive: true });
+    for (const file of ["cloudflare.config.ts", "env.d.ts", ".cloudflare"])
+      fs.rmSync(`${to}/${file}`, { recursive: true, force: true });
+  }
 
 export default defineConfig({
   testDir: "test/e2e",

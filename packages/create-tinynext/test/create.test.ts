@@ -82,7 +82,9 @@ it("has the same pages in both starters", () => {
     fs.readFileSync(path.join(starters, site, file), "utf8");
   for (const file of ["app/layout.tsx", "app/page.tsx", "app/globals.css"])
     expect(read("workers", file)).toBe(read("static", file));
-  expect(read("workers", "AGENTS.md").startsWith(read("static", "AGENTS.md"))).toBe(true);
+  // Workers has no server of its own to start.
+  const notes = read("static", "AGENTS.md").replace(/^\| Start .*\n/m, "");
+  expect(read("workers", "AGENTS.md").startsWith(notes)).toBe(true);
   expect(fs.readdirSync(path.join(starters, "static/app"))).toHaveLength(3);
 });
 

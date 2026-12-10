@@ -1,26 +1,26 @@
 # tinynext
 
-Write a marketing site with Next.js files and ship almost no JavaScript. tinynext runs the App Router on Preact, as a Vite plugin.
+Build fast websites with Next.js, without the weight. Pages build to static HTML by default and ship zero JavaScript until a component needs it.
 
 ## What you get
 
-- **No JavaScript by default.** A page without client components is plain HTML. One with a small client component loads about 6 KB, nearly all of it Preact.
-- **Next.js as you know it.** `app/` with layouts and pages, `next/link`, `next/image`, `next/font`, metadata and MDX.
-- **Any host.** The build is static files. Add Cloudflare Workers for server-rendered pages, server actions and live parts in static pages.
-- **React libraries.** shadcn/ui, Base UI and others work through Preact.
-- **A size report.** The build prints what each page loads, and a budget can stop it.
+- **Zero JavaScript by default.** Pages are statically generated (SSG) to plain HTML unless they use `"use client"`.
+- **Kilobytes when you need state.** A page with a client component loads about 7 KB, with 1 KB up front.
+- **Next.js files you already know.** `app/` layouts and pages, `next/link`, `next/image`, `next/font`, `next/og`, metadata, sitemaps and MDX.
+- **Built on [Preact](https://preactjs.com) and [Vite](https://vite.dev).** Write React and use libraries like shadcn/ui and Base UI, without installing `react` or `next`.
+- **Static or server.** Deploy static files to any host, or add SSR, server actions and live `<Suspense>` on Node.js, Bun or [Cloudflare Workers](https://workers.cloudflare.com).
 
 ## Start
 
-Needs Node 24 or later. For agents, see [`docs/agents.md`](https://github.com/shipmentsh/tinynext/blob/main/packages/tinynext/docs/agents.md).
+Needs Node 24+. For agents, see [`docs/agents.md`](https://tinynext.dev/docs/agents.md).
 
 ```sh
 npm create tinynext
 ```
 
-## Write a page
+## Pages
 
-Pages are server components, rendered to HTML when the site is built.
+Files in `app/` are server components. They render to static HTML at build time and send no JavaScript.
 
 ```tsx
 // app/page.tsx
@@ -38,16 +38,15 @@ export default function Page() {
 }
 ```
 
-## Add JavaScript where it's needed
+## Client components
 
-A file that starts with `"use client"` also runs in the browser. Only the components a page uses are in its script. `start` says when they start: `"use"` on the first press or key, `"visible"` once on screen, or `"idle"` after the page.
+Add `"use client"` at the top of a file for interactive components. Only the ones a page renders are included in its script.
 
 ```tsx
+// app/like.tsx
 "use client";
 
 import { useState } from "react";
-
-export const start = "use";
 
 export function Like() {
   const [likes, setLikes] = useState(0);
@@ -55,9 +54,37 @@ export function Like() {
 }
 ```
 
-## Cloudflare Workers
+### Hydration
 
-`npm create tinynext -- --workers` makes a site that also runs on Workers, with server actions, `route.ts` and bindings, and `npm run deploy`. A part that reads cookies or headers, inside `<Suspense>`, is rendered for each visitor while the rest of the page stays static.
+Components above the fold hydrate right away, and the rest wait until the page finishes loading. Export `hydrate` to override it.
+
+```tsx
+export const hydrate = "use";
+```
+
+| Value | When it hydrates |
+| --- | --- |
+| `"idle"` | After the page finishes loading. Default below the fold. |
+| `"use"` | On the first press, focus or key. The click still lands. |
+| `"visible"` | When it becomes visible on screen. |
+| `"load"` | Immediately on page load. |
+
+## Server
+
+Use server rendering when a page needs live data, server actions or API routes.
+
+```ts
+// vite.config.ts
+export default defineConfig({
+  plugins: [
+    tinynext({ server: true }), // or workers: true
+  ],
+});
+```
+
+### Dynamic pages and actions
+
+Wrap dynamic parts in `<Suspense>` so the rest of the page stays static HTML.
 
 ```tsx
 import { cookies } from "next/headers";
@@ -77,11 +104,66 @@ export default function Page() {
 }
 ```
 
+| Feature | How it works |
+| --- | --- |
+| Live `<Suspense>` | Read `cookies()`, `headers()` or `searchParams` inside `<Suspense>` while the shell stays static. |
+| Dynamic pages | Read request data outside `<Suspense>`, or export `dynamic = "force-dynamic"`. |
+| Server actions | Add `"use server"` to a file or function and pass it to a `<form>` or client component. |
+| API routes | Export `GET`, `POST`, etc. from `route.ts`. |
+
+### Cloudflare Workers
+
+Works out of the box with `@cloudflare/vite-plugin`:
+
+- Static pages serve as assets; dynamic routes, actions and API routes run on a Worker.
+- Direct access to D1, R2, KV and Durable Objects via `cloudflare:workers`.
+- Deploy with `npm run deploy`.
+
+## Configuration
+
+There is no `next.config`. Options go in `vite.config.ts`:
+
+```ts
+import tinynext from "tinynext";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    tinynext({
+      budget: { js: 20, css: 10 },
+    }),
+  ],
+});
+```
+
+| Option | What it does |
+| --- | --- |
+| `server` | Set `true` to enable SSR, actions and API routes on Node.js, Bun and other servers. |
+| `workers` | Set `true` (or Cloudflare plugin options) for the same on Cloudflare Workers, with bindings. |
+| `budget` | Max gzipped KB of `js` and `css` per page. Components with `"use"`, `"visible"` or `"idle"` don't count. The build fails past it. |
+| `images` | Same shape as Next.js's `images` config (`formats`, `remotePatterns`, `unoptimized`, `loaderFile`). |
+| `mdx` | [Sätteri](https://github.com/bruits/satteri) options (`features`, `mdastPlugins`, `hastPlugins`) for `.mdx` files. |
+
 ## What's supported
 
-Most of the App Router: layouts, pages, dynamic segments, `generateStaticParams`, metadata, social images, sitemaps, `next/image`, `next/font`, `next/og` and MDX.
+| Area | Included |
+| --- | --- |
+| Routing | `app/` layouts, pages, loading, error and `not-found`, route groups, dynamic segments, `generateStaticParams`, `route.ts` |
+| Assets & SEO | `next/image`, `next/font`, `next/og`, `metadata`, `generateMetadata`, `sitemap.ts`, `robots.ts`, `manifest.ts`, social images |
+| Navigation & forms | `next/link`, `next/navigation`, `next/form`, `next/script`, `next/dynamic`, Speculation Rules prefetching |
+| Content & UI | `.mdx` pages and imports, Tailwind CSS, shadcn/ui, Base UI, `nuqs` and standard React libraries |
+| Not supported | Middleware, ISR, `"use cache"`, parallel and intercepting routes, `next.config` (the build tells you if one is used) |
 
-Not supported: middleware, ISR and `"use cache"`, parallel and intercepting routes, and `next.config` (options go in `vite.config.ts`). The build says when a site uses one.
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts the local dev server with fast refresh. |
+| `npm run build` | Builds the site into `dist/` and prints page sizes. |
+| `npm run preview` | Previews the production build locally. |
+| `npm run start` | Runs the built production server (with `server: true`). |
+| `npm run deploy` | Deploys to Cloudflare Workers (with `workers: true`). |
+| `npm run check` | Checks formatting, lint and TypeScript types. |
 
 ## License
 
