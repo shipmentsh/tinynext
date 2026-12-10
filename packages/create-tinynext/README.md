@@ -1,6 +1,6 @@
 # create-tinynext
 
-Creates a [tinynext](https://tinynext.dev) site — build fast websites with Next.js, without the weight. Needs Node 24+.
+Creates a [tinynext](https://tinynext.dev) site. Write Next.js, ship zero JavaScript by default — hydrates with Preact when needed. Needs Node 24+.
 
 ```bash
 npm create tinynext

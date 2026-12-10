@@ -1,6 +1,6 @@
 # tinynext
 
-Build fast websites with Next.js, without the weight. Pages build to static HTML by default and ship zero JavaScript until a component needs it.
+Write Next.js, ship zero JavaScript by default. Pages render to static HTML at build time, and client components hydrate with Preact when needed. Deploy static files anywhere, or add SSR.
 
 ## What you get
 
