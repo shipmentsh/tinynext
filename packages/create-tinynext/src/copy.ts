@@ -9,7 +9,7 @@ export const copy = {
     `Created ${folder}${workers ? " for Cloudflare Workers" : ""}`,
   installing: `Installing with ${manager}`,
   next: "Next",
-  outro: "The site is in app/.",
+  outro: "It's ready.",
   cancelled: "Nothing was made.",
 
   help: `Usage: ${manager} create tinynext <folder>${manager === "npm" ? " --" : ""} [options]
