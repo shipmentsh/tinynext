@@ -5,7 +5,7 @@ Build fast websites with Next.js, without the weight. Pages build to static HTML
 ## What you get
 
 - **Zero JavaScript by default.** Pages are statically generated (SSG) to plain HTML unless they use `"use client"`.
-- **Kilobytes when you need state.** A page with a client component loads about 7 KB, with 1 KB up front.
+- **Kilobytes when you need state.** A page with a client component loads 1 KB up front, then about 6 KB when needed.
 - **Next.js files you already know.** `app/` layouts and pages, `next/link`, `next/image`, `next/font`, `next/og`, metadata, sitemaps and MDX.
 - **Built on [Preact](https://preactjs.com) and [Vite](https://vite.dev).** Write React and use libraries like shadcn/ui and Base UI, without installing `react` or `next`.
 - **Static or server.** Deploy static files to any host, or add SSR, server actions and live `<Suspense>` on Node.js, Bun or [Cloudflare Workers](https://workers.cloudflare.com).
