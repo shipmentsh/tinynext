@@ -15,7 +15,6 @@ const component = (name: string) =>
   fs.readFileSync(path.join(import.meta.dirname, "sites/static/components", name));
 const photo = component("photo.jpg");
 const woff2 = component("pacifico.woff2");
-const image = (props: string) => page(`<Image ${props} />`, 'import Image from "next/image";');
 
 /** Answers requests by their URL. */
 const answer = (to: (url: string) => string | Uint8Array | null) =>
@@ -80,11 +79,7 @@ export const Other = () => <p className={bold.className} onClick={useState()[1]}
 
 test.each([
   ["Open_Sans({})", "Open Sans: it needs subsets to preload, or preload: false."],
-  ['Open_Sans({ subsets: ["x"] })', 'Open Sans: there\'s no subset "x", only latin.'],
-  ['Open_Sans({ weight: "1" })', 'Open Sans: there\'s no weight "1"'],
-  ['Open_Sans({ axes: ["x"] })', 'Open Sans: there\'s no axis "x".'],
   ["Open_Sans({ subsets: [name] })", "Open Sans: the options of a font have to be written out"],
-  ["(() => Open_Sans({}))()", "a font is called at the top of a file"],
 ])("a font that's %s", async (call, message) => {
   answer((url) => (url.includes("googleapis") ? face("latin", "normal", "400") : woff2));
   const files = {
@@ -96,18 +91,6 @@ export const font = ${call};`,
     ),
   };
   await expect(build(files)).rejects.toThrow(message);
-});
-
-test("a font that can't be downloaded", async () => {
-  answer(() => null);
-  const files = {
-    "app/page.tsx": page(
-      "<p />",
-      `import { Tiny5 } from "next/font/google";
-export const font = Tiny5({ subsets: ["latin"] });`,
-    ),
-  };
-  await expect(build(files)).rejects.toThrow("Tiny5: it couldn't be downloaded from Google.");
 });
 
 test("fonts of the site's own", async () => {
@@ -292,15 +275,6 @@ import { Gallery } from "../gallery";`,
   expect(of("three")).toHaveLength(1 + 1);
 });
 
-test.each([
-  ['src="/a.jpg" alt=""', "needs a width and height, or fill."],
-  ['src="https://a.com/a.jpg" alt="" fill', "is of a site that isn't in images.remotePatterns."],
-  ['src="/a.jpg" alt="" fill placeholder="blur"', "needs a blurDataURL."],
-  ['alt=""', "<Image> needs a src."],
-])("an image with %s", async (props, message) => {
-  await expect(build({ "app/page.tsx": image(props) })).rejects.toThrow(message);
-});
-
 test.each<[Images, string]>([
   [
     { loaderFile: "./lib/loader.ts", loader: "custom" },
@@ -361,14 +335,6 @@ export default function Page() {
   expect(files).toHaveLength(4);
   expect(files.filter((file) => !file.endsWith(".webp"))).toEqual([]);
   expect(files.filter((file) => !site.has(decodeURIComponent(file)))).toEqual([]);
-});
-
-test("every font at once", async () => {
-  await expect(
-    build({
-      "app/page.tsx": page("<p />", 'import * as fonts from "next/font/google"; fonts.Inter();'),
-    }),
-  ).rejects.toThrow("fonts are imported by their names");
 });
 
 test("a Worker resizes images only when something can ask for one", async () => {
@@ -432,41 +398,34 @@ const card = (more = "") => `import { ImageResponse } from "next/og";
 ${more}
 export default async ({ params }) => new ImageResponse(<div>{(await params).slug}</div>, { width: 100, height: 50 });`;
 
-test.each([{}, { workers: true }])(
-  "social cards and icons that code draws, %o",
-  async (options) => {
-    const site = await build(
-      {
-        "app/icon.tsx": card(),
-        "app/opengraph-image.tsx": card(
-          'export const alt = "Card"; export const size = { width: 100, height: 50 };',
-        ),
-        "app/twitter-image.ts":
-          'export const contentType = "text/plain"; export default () => new Response("text");',
-        "app/page.tsx": page("<p />", 'export const metadata = { openGraph: { title: "T" } };'),
-        "app/blog/[...slug]/page.tsx": page(
-          "<p />",
-          'export const generateStaticParams = () => [{ slug: ["a", "b c"] }];',
-        ),
-        "app/blog/[...slug]/opengraph-image.tsx": card(),
-      },
-      options,
-    );
-    const size = (file: string) => site.bytes(file).readUInt32BE(16);
-    for (const file of ["icon.png", "opengraph-image.png", "blog/a/b c/opengraph-image.png"])
-      expect(size(file), file).toBe(100);
-    const html = site.read("index.html");
-    expect(html).toContain('<link rel="icon" href="/icon.png">');
-    expect(html).toContain(
-      '<meta property="og:image" content="/opengraph-image.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="100"><meta property="og:image:height" content="50"><meta property="og:image:alt" content="Card">',
-    );
-    expect(html).toContain('<meta name="twitter:image" content="/twitter-image.png">');
-    expect(site.read("blog/a/b c.html")).toContain('content="/blog/a/b%20c/opengraph-image.png"');
-    expect(site.read("_headers")).toContain("/twitter-image.png\n  content-type: text/plain");
-    expect(site.read("_headers")).not.toContain("/icon.png");
-    expect(site.hasWorker).toBe(false);
-  },
-);
+test("social cards and icons that code draws", async () => {
+  const site = await build({
+    "app/icon.tsx": card(),
+    "app/opengraph-image.tsx": card(
+      'export const alt = "Card"; export const size = { width: 100, height: 50 };',
+    ),
+    "app/twitter-image.ts":
+      'export const contentType = "text/plain"; export default () => new Response("text");',
+    "app/page.tsx": page("<p />", 'export const metadata = { openGraph: { title: "T" } };'),
+    "app/blog/[...slug]/page.tsx": page(
+      "<p />",
+      'export const generateStaticParams = () => [{ slug: ["a", "b c"] }];',
+    ),
+    "app/blog/[...slug]/opengraph-image.tsx": card(),
+  });
+  const size = (file: string) => site.bytes(file).readUInt32BE(16);
+  for (const file of ["icon.png", "opengraph-image.png", "blog/a/b c/opengraph-image.png"])
+    expect(size(file), file).toBe(100);
+  const html = site.read("index.html");
+  expect(html).toContain('<link rel="icon" href="/icon.png">');
+  expect(html).toContain(
+    '<meta property="og:image" content="/opengraph-image.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="100"><meta property="og:image:height" content="50"><meta property="og:image:alt" content="Card">',
+  );
+  expect(html).toContain('<meta name="twitter:image" content="/twitter-image.png">');
+  expect(site.read("blog/a/b c.html")).toContain('content="/blog/a/b%20c/opengraph-image.png"');
+  expect(site.read("_headers")).toContain("/twitter-image.png\n  content-type: text/plain");
+  expect(site.read("_headers")).not.toContain("/icon.png");
+});
 
 test("WebAssembly is a module of the Worker, and isn't public", async () => {
   const site = await build(

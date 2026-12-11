@@ -29,29 +29,28 @@ test("a library's parts start without scrolling, what's on the screen first", as
   await expect(page.locator("#last-popup")).toHaveText("last");
 });
 
-test("a click before a part starts, and a script that fails once", async ({
-  page,
-  dev,
-  errors,
-}) => {
-  test.skip(dev);
-  let asked = 0;
-  await page.route(/\/dialog-/, async (route) => {
-    if (!asked++) return route.abort();
-    await page.locator("#above").click();
-    await page.locator("#last-native").click();
-    await route.continue();
-  });
-  await page.goto("/parts");
-  await expect(page.locator("#above-popup")).toHaveText("above");
-  // Those used start before the one waiting its turn.
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-dialogs",
-    /^ (above last|last above) below$/,
-  );
-  await expect(page.locator("#last-popover")).toBeVisible();
-  expect(errors.splice(0)).toEqual([expect.stringContaining("ERR_FAILED")]);
-});
+test(
+  "a click before a part starts, and a script that fails once",
+  { tag: "@build" },
+  async ({ page, errors }) => {
+    let asked = 0;
+    await page.route(/\/dialog-/, async (route) => {
+      if (!asked++) return route.abort();
+      await page.locator("#above").click();
+      await page.locator("#last-native").click();
+      await route.continue();
+    });
+    await page.goto("/parts");
+    await expect(page.locator("#above-popup")).toHaveText("above");
+    // Those used start before the one waiting its turn.
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-dialogs",
+      /^ (above last|last above) below$/,
+    );
+    await expect(page.locator("#last-popover")).toBeVisible();
+    expect(errors.splice(0)).toEqual([expect.stringContaining("ERR_FAILED")]);
+  },
+);
 
 test("an element from a server component, with props a client component adds", async ({
   page,

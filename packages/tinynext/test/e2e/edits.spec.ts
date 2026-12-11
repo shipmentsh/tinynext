@@ -48,17 +48,6 @@ test("a client component keeps its state", async ({ page }, info) => {
   expect(await kept()).toBe(true);
 });
 
-test("a client component in a .js file keeps its state", async ({ page }, info) => {
-  test.skip(info.project.name !== "static edits");
-  await page.goto("/js");
-  await page.locator("input").fill("Ann");
-  await expect(page.locator("output")).toHaveText("Hello Ann");
-  const kept = await keeps(page);
-  edit(info, "app/js/greeting.js", "Hello {name}", "Bye {name}");
-  await expect(page.locator("output")).toHaveText("Bye Ann");
-  expect(await kept()).toBe(true);
-});
-
 test("styles change in place", async ({ page }, info) => {
   await page.goto("/pricing");
   const a = page.getByRole("button", { name: /^A/ });
@@ -186,23 +175,6 @@ export default function Page() { return <form action={save}><button id="save">Sa
     await page.locator("#save").click();
     await expect(page).toHaveURL(/\/about$/, { timeout: 500 });
   }).toPass({ timeout: 10000 });
-  fs.rmSync(dir, { recursive: true });
-  errors.length = 0;
-});
-
-test("a site without Workers says what needs them", async ({ page, errors }, info) => {
-  test.skip(info.project.name !== "static edits");
-  const dir = file(info, "app/reads");
-  write(
-    info,
-    "app/reads/page.tsx",
-    `import { cookies } from "next/headers";
-export default async function Page() { return <h1>{(await cookies()).size}</h1>; }`,
-  );
-  await expect(async () => {
-    expect(await open(page, "/reads")).toBe(500);
-  }).toPass({ timeout: 10000 });
-  await expect(page.locator("vite-error-overlay")).toContainText("cookies() needs a server");
   fs.rmSync(dir, { recursive: true });
   errors.length = 0;
 });

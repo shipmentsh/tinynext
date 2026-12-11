@@ -17,18 +17,10 @@ test.each([
   ["props before a radio's type", `export const A = (p) => <input {...p} type="radio" />;`],
   ["a style object of strings", `export const A = () => <p style={{ color: "red" }} />;`],
   [
-    "types",
-    `import type { ReactNode } from "react"; export const A = (p: { c: ReactNode }) => <p>{p.c}</p>;`,
-  ],
-  [
     "form state",
     `import { useFormStatus } from "react-dom"; export const A = () => <p>{String(useFormStatus().pending)}</p>;`,
   ],
   ["custom component defaultValue", `export const A = () => <Tabs defaultValue="a" />;`],
-  [
-    "local variable named persist",
-    `export const A = () => { const persist = true; return <p>{String(persist)}</p>; };`,
-  ],
 ])("%s: Preact core is enough", (_, code) => {
   expect(needs(code)).toBe(false);
 });

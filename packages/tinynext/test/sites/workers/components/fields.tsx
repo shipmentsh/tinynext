@@ -1,7 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 
@@ -45,16 +44,5 @@ export function Jump() {
     <form action={jump}>
       <button id="jump">jump</button>
     </form>
-  );
-}
-
-export function Params() {
-  const params = useParams();
-  const [times, setTimes] = useState(0);
-  useEffect(() => setTimes((count) => count + 1), [params]);
-  return (
-    <p id="params">
-      {JSON.stringify(params)} {times}
-    </p>
   );
 }

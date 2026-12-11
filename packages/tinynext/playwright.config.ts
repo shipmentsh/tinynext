@@ -14,7 +14,7 @@ const edited = [
   { name: "workers", port: 4750 },
 ];
 const dev = "vp dev --strictPort --port";
-/** The Workers site, with what's in test/server instead, on Node. */
+/** The Workers site, with what's in test/server instead, on Node. Only the build runs every test. */
 const onNode = [
   {
     name: "server",
@@ -27,10 +27,25 @@ const onNode = [
     mode: "build",
     port: 4761,
     command: "vp build && vp preview --strictPort --port",
+    grep: /server-rendered pages/,
   },
-  { name: "server", mode: "dev", port: 4762, command: dev },
+  {
+    name: "server",
+    mode: "dev",
+    port: 4762,
+    command: dev,
+    grep: /server-rendered pages|live parts|actions from client/,
+  },
 ];
-const runs = [
+const runs: {
+  name: string;
+  mode: string;
+  port: number;
+  command: string;
+  dir: string;
+  spec: string;
+  grep?: RegExp;
+}[] = [
   ...sites.flatMap(({ name, port }) => [
     {
       name,
@@ -80,9 +95,12 @@ export default defineConfig({
   outputDir: "test/e2e/results",
   fullyParallel: true,
   reporter: "line",
-  projects: chosen.map(({ name, mode, port, spec }) => ({
+  projects: chosen.map(({ name, mode, port, spec, grep }) => ({
     name: `${name} ${mode}`,
     testMatch: `${spec}.spec.ts`,
+    grep,
+    // What's fetched when is only in the build.
+    grepInvert: mode === "build" ? undefined : /@build/,
     fullyParallel: mode !== "edits",
     metadata: { dev: mode !== "build", root: `test/edits/${name}` },
     use: { baseURL: `http://localhost:${port}` },

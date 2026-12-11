@@ -28,6 +28,18 @@ npm install -D vite @types/react @types/react-dom
 
 `package.json` has `"type": "module"`.
 
+### From Next.js
+
+`npm create tinynext` in a Next.js site's folder (or with that folder's name) converts it in place. It stops when git has uncommitted changes in that folder, and for a site with only the Pages Router. It:
+
+- replaces `next`, `react`, `react-dom`, `typescript`, `eslint-config-next` and Next.js's MDX and Tailwind loaders with tinynext, Preact and Vite+, and the `next` scripts with `vp`.
+- writes `vite.config.ts` from `next.config`: `images`, plus `server: true` or `workers: true` when the site has server actions, reads cookies or headers, renders on each request or takes POST requests. Then it deletes `next.config`.
+- writes `redirects()` and `rewrites()` to `public/_redirects`, and `headers()` to `public/_headers`, when `_redirects` can match them.
+- on Tailwind 4, swaps `@tailwindcss/postcss` or `@tailwindcss/turbopack` for `@tailwindcss/vite`, and deletes a PostCSS config with only Tailwind in it. Tailwind 3 keeps its PostCSS config, which Vite reads.
+- deletes `next-env.d.ts` and an ESLint config with only Next.js's rules, so `vp check` lints. It drops the `next` plugin and `.next` files from `tsconfig.json`, adds `tinynext/types`, and puts the starter's notes in `AGENTS.md` in place of Next.js's. It keeps the site's package manager, and adds the settings pnpm and Yarn need.
+
+It lists what's left to do by hand: options it didn't carry over, `env`, `basePath`, rules with `has` or `missing`, rewrites to other sites, middleware, and ESLint configs with other rules. Then `npm run build` names anything else that isn't supported.
+
 `vite.config.ts`:
 
 ```ts

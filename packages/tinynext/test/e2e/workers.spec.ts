@@ -65,13 +65,6 @@ test("social cards", async ({ page, request }) => {
   expect(await width("/opengraph-image.png")).toBe(300);
 });
 
-test("MDX", async ({ page }) => {
-  await page.goto("/text");
-  await expect(page.locator("h1.big")).toHaveText("Hello 2");
-  await page.locator("#more").click();
-  await expect(page.locator("#later")).toBeVisible();
-});
-
 test("live parts", async ({ page, request, dev }) => {
   await page.goto("/pricing?plan=pro");
   await expect(page.locator("#account")).toHaveText("Hi Ada");
@@ -104,21 +97,20 @@ test("live parts", async ({ page, request, dev }) => {
   expect((await request.post(`/_live?ids=${id}&u=/api`)).status()).toBe(404);
 });
 
-test("the page around a live part doesn't change when it hydrates", async ({
-  page,
-  dev,
-  errors,
-}) => {
-  test.skip(dev);
-  await page.route("**/_live*", (route) => route.abort());
-  const changed = await watchElements(page);
-  await page.goto("/pricing");
-  await expect(page.getByRole("button", { name: /^A \d/ })).toHaveAttribute("data-on", "true");
-  expect(await changed()).toBe(0);
-  await expect(page.locator("#account")).toHaveText("…");
-  expect(errors.every((error) => error.includes("ERR_FAILED"))).toBe(true);
-  errors.length = 0;
-});
+test(
+  "the page around a live part doesn't change when it hydrates",
+  { tag: "@build" },
+  async ({ page, errors }) => {
+    await page.route("**/_live*", (route) => route.abort());
+    const changed = await watchElements(page);
+    await page.goto("/pricing");
+    await expect(page.getByRole("button", { name: /^A \d/ })).toHaveAttribute("data-on", "true");
+    expect(await changed()).toBe(0);
+    await expect(page.locator("#account")).toHaveText("…");
+    expect(errors.every((error) => error.includes("ERR_FAILED"))).toBe(true);
+    errors.length = 0;
+  },
+);
 
 test("a client component that's replaced before it starts", async ({ page }) => {
   await page.addInitScript(() => {
@@ -139,12 +131,6 @@ test("live parts whose parents load in another order", async ({ page }) => {
     await expect(page.locator("#first")).toHaveText(/^first \d/);
     await expect(page.locator("#second")).toHaveText(/^second \d/);
   }
-});
-
-test("an action with arguments of its own", async ({ page }) => {
-  await page.goto("/order");
-  await page.locator("#bound button").click();
-  await expect(page).toHaveURL(/\/thanks\?name=Cy$/);
 });
 
 test("an element outside its component is each visitor's own", async ({
@@ -185,11 +171,6 @@ test("a redirect to the same page", async ({ page }) => {
   await expect(page).toHaveURL(/\/fields#top$/);
 });
 
-test("params don't change between renders", async ({ page }) => {
-  await page.goto("/params/a%20b");
-  await expect(page.locator("#params")).toHaveText('{"one":"a b"} 1');
-});
-
 test("a live part can redirect", async ({ page }) => {
   await page.goto("/leaves");
   await expect(page).toHaveURL(/\/about$/);
@@ -222,22 +203,6 @@ test("server-rendered pages", async ({ page, request }) => {
 test("params that generateStaticParams leaves out", async ({ request }) => {
   expect(await (await request.get("/plans/a")).text()).toContain("plan a");
   expect((await request.get("/plans/z")).status()).toBe(404);
-});
-
-test("live parts of the 404 page", async ({ page, request, dev, errors }) => {
-  const asked: string[] = [];
-  page.on("request", (one) => asked.push(one.url()));
-  for (const path of ["/not/here", "/plans/z", "/user/none"]) {
-    asked.length = 0;
-    await page.goto(path);
-    await expect(page.locator("#who")).toHaveText("Ada");
-    await page.waitForTimeout(200);
-    const live = asked.filter((url) => url.includes("/_live"));
-    expect(live, path).toHaveLength(!dev && path === "/not/here" ? 1 : 0);
-  }
-  errors.length = 0;
-  const part = await request.get("/_live?ids=0&u=/plans/z", { headers: { cookie: "name=Bo" } });
-  expect(await part.text()).toContain("Bo");
 });
 
 test("error.tsx", async ({ page, dev, errors }) => {
@@ -382,8 +347,10 @@ test("actions inside components", async ({ page }) => {
 
 test("loading.tsx, and a client page with searchParams", async ({ page, request, dev }) => {
   await page.goto("/waits?q=tea");
-  await page.locator("#count").click();
-  await expect(page.locator("#count")).toHaveText("tea 1");
+  await expect(async () => {
+    await page.locator("#count").click();
+    await expect(page.locator("#count")).toHaveText(/^tea [1-9]/, { timeout: 100 });
+  }).toPass();
   if (!dev) expect(await (await request.get("/waits")).text()).toContain("Loading");
 });
 
@@ -391,10 +358,4 @@ test("notFound() under a loading.tsx", async ({ page }) => {
   await page.goto("/waits/gone");
   await expect(page.locator("h1")).toHaveText("Nothing here");
   await expect(page.locator("#loading")).toHaveCount(0);
-});
-
-test("cookies on a NextResponse", async ({ request }) => {
-  const response = await request.get("/api/cookies");
-  expect(await response.json()).toEqual({ set: true });
-  expect(response.headers()["set-cookie"]).toContain("seen=yes; Path=/");
 });

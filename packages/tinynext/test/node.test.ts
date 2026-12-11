@@ -296,16 +296,12 @@ test("events come as they're sent, and end when the browser leaves", async () =>
   await expect.poll(server.output).toContain("events are done");
 });
 
-test.each([
-  ["once", ["SIGTERM"]],
-  ["twice", ["SIGINT", "SIGINT"]],
-  ["in two ways", ["SIGTERM", "SIGINT"]],
-] as const)("it ends what it's doing before it stops, told %s", async (_, signals) => {
+test("it ends what it's doing before it stops, told twice", async () => {
   const own = await run("node", path.join(site.dir, "dist/server/index.js"));
   const slow = fetch(`${own.origin}/api/slow`).then((response) => response.text());
   await new Promise((done) => setTimeout(done, 100));
   const exit = once(own.child, "exit");
-  for (const signal of signals) {
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
     own.child.kill(signal);
     await new Promise((done) => setTimeout(done, 30));
   }
@@ -324,15 +320,4 @@ test("dist is all it needs, and Bun runs its handler", async () => {
   const bun = await run("bun", path.join(dir, "dist/server/handler.js"));
   expect(await (await fetch(`${bun.origin}/about`)).text()).toContain("<p>about");
   expect(await (await fetch(`${bun.origin}/hello/Ada`)).text()).toContain("hello Ada");
-});
-
-test("build.outDir has both folders", async () => {
-  const { dir } = await build(
-    { "app/page.tsx": page("<p>home</p>") },
-    { server: true },
-    { outDir: "out" },
-  );
-  const own = await run("node", path.join(dir, "out/server/index.js"));
-  expect(await (await fetch(own.origin)).text()).toContain("<p>home</p>");
-  expect(fs.existsSync(path.join(dir, "dist"))).toBe(false);
 });

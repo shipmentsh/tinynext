@@ -12,13 +12,3 @@ export function Plain({ id }: { id: string }) {
     </button>
   );
 }
-
-/** What's on the screen comes after what's closed. */
-export function Noted({ id }: { id: string }) {
-  return (
-    <>
-      <dialog>note</dialog>
-      <Plain id={id} />
-    </>
-  );
-}

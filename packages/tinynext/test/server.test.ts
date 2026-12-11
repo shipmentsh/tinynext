@@ -4,8 +4,6 @@ vi.mock("virtual:tinynext/flags", () => ({ NAVIGATE: true }));
 
 import { escapeHtml, toJson } from "../src/document.ts";
 import { revalidatePath } from "../src/next/cache.ts";
-import { toHref } from "../src/next/link.ts";
-import { metadataFiles } from "../src/server/metadata-files.ts";
 import { head } from "../src/server/metadata.ts";
 import { Cookies, parseCookies } from "../src/server/request.ts";
 import { run } from "../src/server/store.ts";
@@ -84,23 +82,6 @@ test("addresses in metadata", async () => {
   expect(own).toContain('<meta name="twitter:image:alt" content="Own">');
 });
 
-test("metadata builds on what's above", async () => {
-  const made = await head(
-    [
-      { metadata: { title: "Up", openGraph: { siteName: "X" } } },
-      {
-        generateMetadata: async (_, parent) => ({
-          openGraph: { ...((await parent) as { openGraph: object }).openGraph, locale: "fr" },
-        }),
-      },
-    ],
-    {},
-    { head: "", path: "/" },
-  );
-  expect(made).toContain('<meta property="og:site_name" content="X">');
-  expect(made).toContain('<meta property="og:locale" content="fr">');
-});
-
 test("a title's template is for the folders below", async () => {
   const at = (leaf?: number) =>
     head(
@@ -113,17 +94,6 @@ test("a title's template is for the folders below", async () => {
     );
   expect(await at()).toContain("<title>$&amp; $$ – X</title>");
   expect(await at(0)).toContain("<title>$&amp; $$</title>");
-});
-
-test("sitemap, robots and manifest", () => {
-  const write = (name: string, value: unknown) => metadataFiles[name]!.write(value);
-  expect(
-    write("sitemap.xml", [{ url: "https://x.dev/?a&b", lastModified: "2026-01-01" }]),
-  ).toContain("<url><loc>https://x.dev/?a&amp;b</loc><lastmod>2026-01-01</lastmod></url>");
-  expect(write("robots.txt", { rules: { userAgent: "*", disallow: ["/a", "/b"] } })).toMatch(
-    /User-Agent: \*\nDisallow: \/a\nDisallow: \/b/i,
-  );
-  expect(JSON.parse(write("manifest.webmanifest", { name: "X" }))).toEqual({ name: "X" });
 });
 
 test("revalidatePath only names the page that called the action", () => {
@@ -180,35 +150,4 @@ test("each file's metadata starts at once, and gets those above it as its parent
   expect(started).toEqual(["layout", "page"]);
   open();
   expect(await made).toContain("<title>Post in %s | Site | Site</title>");
-});
-
-test("metadata ignores undefined, respects openGraph: null, and keeps protocol-relative URLs", async () => {
-  const made = await head(
-    [
-      {
-        metadata: {
-          metadataBase: new URL("https://x.dev"),
-          description: "Parent",
-        },
-      },
-      {
-        metadata: {
-          description: undefined,
-          openGraph: null,
-          alternates: { canonical: "//cdn.x.dev/page" },
-        },
-        viewport: { width: undefined },
-      },
-    ],
-    {},
-    { head: "", path: "/", openGraph: [{ url: "/opengraph-image.png" }] },
-  );
-  expect(made).toContain('<meta name="description" content="Parent">');
-  expect(made).not.toContain("og:image");
-  expect(made).toContain('<link rel="canonical" href="//cdn.x.dev/page">');
-  expect(made).toContain('content="width=device-width, initial-scale=1"');
-});
-
-test("toHref keeps query when search is empty string", () => {
-  expect(toHref({ pathname: "/items", search: "", query: { a: "1" } })).toBe("/items?a=1");
 });

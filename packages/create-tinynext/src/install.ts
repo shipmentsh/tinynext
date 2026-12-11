@@ -5,7 +5,7 @@ import { firstSteps, runInstall, script } from "./manager.ts";
 import { stop } from "./ui.ts";
 
 export const install = (dir: string, folder: string) => {
-  log.step(copy.installing);
+  log.step(copy.installing());
   if (!runInstall(dir)) stop(copy.errors.install(folder));
 };
 

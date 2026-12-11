@@ -7,7 +7,18 @@ export const copy = {
   workers: "Deploy to Cloudflare Workers?",
   made: (folder: string, workers: boolean) =>
     `Created ${folder}${workers ? " for Cloudflare Workers" : ""}`,
-  installing: `Installing with ${manager}`,
+  converted: (folder: string, target: string) =>
+    `Converted ${folder === "." ? "this site" : folder} to tinynext${
+      { static: "", workers: " for Cloudflare Workers", server: " with a Node.js server" }[target]
+    }`,
+  convertedLeft: "It's converted. Do what's listed above, then build.",
+  convert: {
+    ask: "This is a Next.js site. Convert it to tinynext?",
+    changesAsk: "It has changes git hasn't committed. Convert anyway?",
+    changes: "Commit its changes first, so the conversion can be undone with git.",
+    server: (reason: string) => `It needs a server: ${reason}.`,
+  },
+  installing: () => `Installing with ${manager}`,
   next: "Next",
   outro: "It's ready.",
   cancelled: "Nothing was made.",
@@ -15,6 +26,7 @@ export const copy = {
   help: `Usage: ${manager} create tinynext <folder>${manager === "npm" ? " --" : ""} [options]
 
 Makes a site. In a terminal it asks for what's left out.
+In a Next.js site's folder, it converts that site.
 
   --workers     For Cloudflare Workers, or --no-workers for static files on any host
   --no-install  Leaves out installing its packages

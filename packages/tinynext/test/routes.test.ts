@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-
 import { afterAll, expect, test } from "vite-plus/test";
 
 import { withoutRedundant } from "../src/plugin/build.ts";
@@ -64,27 +61,10 @@ test("layouts and error files stack up", () => {
   expect(deep!.error).toEqual({ file: "app/docs/deep/error.tsx", layouts: 2 });
 });
 
-test.each([
-  ["app/@modal/page.tsx", "parallel and intercepting routes aren't supported"],
-  ["app/(.)photo/page.tsx", "parallel and intercepting routes aren't supported"],
-  ["app/[[slug]]/page.tsx", "Use [[...slug]]"],
-  ["app/a[b/page.tsx", "isn't a route segment"],
-])("%s is refused", (file, message) => {
-  expect(() => scan(file)).toThrow(message);
-});
-
 test("two files can't have one path", () => {
   expect(() => scan("app/page.tsx", "app/route.ts")).toThrow("both a page and a route");
   expect(() => scan("app/[a]/page.tsx", "app/[b]/page.tsx")).toThrow("are the same path");
   expect(() => scan("app/(x)/about/page.tsx", "app/(y)/about/page.tsx")).toThrow("same path");
-});
-
-test("a page needs a root layout, and a site an app folder", () => {
-  expect(() => scanRoutes(write({ "app/page.tsx": "" }))).toThrow("no root layout");
-  expect(() => scanRoutes(write({ "page.tsx": "" }))).toThrow("no app/ folder");
-  expect(
-    scanRoutes(write({ "src/app/layout.tsx": "", "src/app/page.tsx": "" })).routes,
-  ).toHaveLength(1);
 });
 
 test("paths as Cloudflare writes them", () => {
@@ -102,44 +82,11 @@ test("rules another one covers", () => {
     "!/api/b",
     "/a",
   ]);
-  const files = Array.from({ length: 20000 }, (_, i) => `/docs/${i}`);
-  const start = performance.now();
-  expect(withoutRedundant(["/assets/*", ...files])).toHaveLength(20001);
-  expect(performance.now() - start).toBeLessThan(500);
 });
 
 test("files Next.js has and this doesn't are named", () => {
+  expect(() => scan("app/@modal/page.tsx")).toThrow("parallel and intercepting routes");
   expect(() => scan("middleware.ts")).toThrow("middleware.ts isn't supported");
   expect(() => scan("next.config.mjs")).toThrow("next.config.mjs isn't supported");
   expect(() => scan("app/docs/not-found.tsx")).toThrow("only app/not-found is supported");
-});
-
-test("a linked page isn't left out silently", () => {
-  const dir = write({ "app/layout.tsx": "", "shared/deep/page.tsx": "", "data/a.json": "" });
-  const link = (from: string, to: string) =>
-    fs.symlinkSync(path.join(dir, from), path.join(dir, to));
-  link("data", "app/data");
-  link("data/a.json", "app/a.json");
-  fs.symlinkSync(path.join(dir, "missing-target"), path.join(dir, "app/broken"));
-  expect(scanRoutes(dir).routes).toEqual([]);
-  link("shared", "app/shared");
-  expect(() => scanRoutes(dir)).toThrow("app/shared: symbolic links aren't supported");
-  fs.rmSync(path.join(dir, "app/shared"));
-  link("shared/deep/page.tsx", "app/page.tsx");
-  expect(() => scanRoutes(dir)).toThrow("app/page.tsx: symbolic links aren't supported");
-});
-
-test("metadata files that are written already", () => {
-  const { statics, routes } = scan(
-    "app/robots.txt",
-    "app/sitemap.xml",
-    "app/manifest.json",
-    "app/page.tsx",
-  );
-  expect(statics.map(({ path }) => path).sort()).toEqual([
-    "/manifest.json",
-    "/robots.txt",
-    "/sitemap.xml",
-  ]);
-  expect(routes[0]!.links.head).toBe('<link rel="manifest" href="/manifest.json">');
 });

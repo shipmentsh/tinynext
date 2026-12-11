@@ -1,9 +1,24 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 /** The package manager this was run with, from what it tells the scripts it runs. */
-export const manager =
+export let manager =
   /^(npm|pnpm|yarn|bun)\//.exec(process.env.npm_config_user_agent ?? "")?.[1] ?? "npm";
+
+const LOCKFILES = {
+  "bun.lock": "bun",
+  "bun.lockb": "bun",
+  "pnpm-lock.yaml": "pnpm",
+  "yarn.lock": "yarn",
+  "package-lock.json": "npm",
+};
+
+/** A site that's there already keeps the package manager its lockfile is for. */
+export const useManagerOf = (dir: string) => {
+  const lockfile = Object.keys(LOCKFILES).find((name) => fs.existsSync(path.join(dir, name)));
+  if (lockfile) manager = LOCKFILES[lockfile as keyof typeof LOCKFILES];
+};
 
 /** The shortest way to run a script: npm needs `run`, and bun has its own build and test. */
 export const script = (name: string) =>

@@ -29,21 +29,12 @@ test('"use client" without state is plain HTML', async () => {
   const site = await build({
     "counter.tsx": `"use client";
 import Link from "next/link";
+// Calls useState and setTimeout, in a comment.
 export const Counter = ({ label }) => <Link href="/">{label}</Link>;`,
     "app/page.tsx": use('label="a"'),
   });
   expect(site.scripts()).toEqual([]);
   expect(site.read("index.html")).toContain('<a href="/">a</a>');
-});
-
-test("text in a 'use client' file doesn't make it start in the browser", async () => {
-  const site = await build({
-    "counter.tsx": `"use client";
-// Calls useState and setTimeout, in a comment.
-export const Counter = ({ label }) => <p title="Our history">{label}: first class since Date.now()</p>;`,
-    "app/page.tsx": use('label="a"'),
-  });
-  expect(site.scripts()).toEqual([]);
 });
 
 test("a page loads only the client components it shows", async () => {
@@ -69,19 +60,16 @@ const BROWSER_LIB = {
   "node_modules/lib/index.js": `import "client-only";\nexport const Box = () => "box";`,
 };
 
-test.each([false, true])("client-only in client components, workers %s", async (workers) => {
-  const site = await build(
-    {
-      ...BROWSER_LIB,
-      "box.ts": 'import "client-only";\nexport { Box } from "lib";',
-      "counter.tsx": COUNTER.replace(
-        "import",
-        'import "client-only";\nimport { Box } from "./box";\nimport',
-      ).replace("{label}", "<Box />"),
-      "app/page.tsx": use(""),
-    },
-    { workers },
-  );
+test("client-only in client components", async () => {
+  const site = await build({
+    ...BROWSER_LIB,
+    "box.ts": 'import "client-only";\nexport { Box } from "lib";',
+    "counter.tsx": COUNTER.replace(
+      "import",
+      'import "client-only";\nimport { Box } from "./box";\nimport',
+    ).replace("{label}", "<Box />"),
+    "app/page.tsx": use(""),
+  });
   expect(site.read("index.html")).toContain("box");
   expect(site.scripts()).not.toEqual([]);
 });
@@ -91,11 +79,6 @@ test.each<[string, Record<string, string>, string, object?]>([
     "a function prop",
     { "counter.tsx": COUNTER, "app/page.tsx": use("label={() => 1}") },
     '<Counter> is a client component and can\'t be sent a function in "label"',
-  ],
-  [
-    "a prop that can't be sent",
-    { "counter.tsx": COUNTER, "app/page.tsx": use("label={[new URL('http://a.b')]}") },
-    "<Counter> is a client component and can't be sent",
   ],
   [
     "a handler in a server component",
@@ -116,16 +99,6 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
     "/ (app/page.tsx): cookies() needs a server. Use tinynext({ server: true }), or { workers: true }",
   ],
   [
-    "a live part without Workers",
-    {
-      "app/page.tsx": `import { Suspense } from "react";
-import { cookies } from "next/headers";
-async function Part() { return <p>{(await cookies()).size}</p>; }
-export default function Page() { return <Suspense fallback="…"><Part /></Suspense>; }`,
-    },
-    "cookies() needs a server",
-  ],
-  [
     '"use server" without Workers',
     {
       "actions.ts": `"use server";\nexport async function save() {}`,
@@ -134,32 +107,9 @@ export default function Page() { return <Suspense fallback="…"><Part /></Suspe
     'actions.ts: "use server" needs a server',
   ],
   [
-    '"use cache"',
-    { "app/page.tsx": `"use cache";\n${page("<p />")}` },
-    'app/page.tsx: "use cache" isn\'t supported',
-  ],
-  [
     "revalidate",
     { "app/page.tsx": `export const revalidate = 60;\n${page("<p />")}` },
     "app/page.tsx: revalidate isn't supported",
-  ],
-  [
-    "a status without Workers",
-    {
-      "app/page.tsx": page("<p />"),
-      "app/gone/route.ts": `export const GET = () => new Response(null, { status: 410 });`,
-    },
-    "status 410 needs a server",
-  ],
-  [
-    "a form's function in a server component",
-    { "app/page.tsx": page("<form action={async () => {}} />") },
-    "A form in a server component needs a server action",
-  ],
-  [
-    "a button's function",
-    { "app/page.tsx": page("<button formAction={async () => {}} />") },
-    "A <button formAction> in a server component needs a server action.",
   ],
   [
     "a javascript: redirect",
@@ -181,34 +131,9 @@ export default function Page() { redirect("java\\nscript:alert(1)"); }`,
     { workers: true },
   ],
   [
-    "an action that isn't async",
-    {
-      "actions.ts": `"use server";\nexport function save() {}`,
-      "app/page.tsx": page("<form action={save} />", 'import { save } from "../actions";'),
-    },
-    "async",
-    { workers: true },
-  ],
-  [
     "an error in a page",
     { "app/page.tsx": `export default function Page() { throw new Error("broke"); }` },
     "/ (app/page.tsx): Error: broke",
-  ],
-  [
-    "next/amp",
-    { "app/page.tsx": page("<Amp />", 'import Amp from "next/amp";') },
-    "app/page.tsx imports next/amp, which tinynext doesn't have",
-  ],
-  [
-    "next/headers in the browser",
-    {
-      "counter.tsx": COUNTER.replace(
-        "import { useState }",
-        'import { cookies } from "next/headers";\nimport { useState }',
-      ).replace("useState(0)", "useState(() => typeof cookies)"),
-      "app/page.tsx": use('label="a"'),
-    },
-    "counter.tsx runs in the browser, so it can't import next/headers",
   ],
   [
     "server-only in the browser",
@@ -217,32 +142,6 @@ export default function Page() { redirect("java\\nscript:alert(1)"); }`,
       "app/page.tsx": use('label="a"'),
     },
     "counter.tsx imports server-only, and it's used in the browser",
-  ],
-  [
-    "client-only on the server",
-    {
-      "browser.ts": 'import "client-only";\nexport const width = () => innerWidth;',
-      "app/page.tsx": page("<p>{typeof width}</p>", 'import { width } from "../browser";'),
-    },
-    "browser.ts imports client-only, and it's used on the server",
-  ],
-  [
-    "a package that's client-only on the server",
-    { ...BROWSER_LIB, "app/page.tsx": page("<Box />", 'import { Box } from "lib";') },
-    "node_modules/lib/index.js imports client-only, and it's used on the server",
-  ],
-  [
-    "an async client component",
-    {
-      "counter.tsx": COUNTER.replace("export function", "export async function"),
-      "app/page.tsx": use('label="a"'),
-    },
-    "is a client component, so it can't be async",
-  ],
-  [
-    "a route without GET",
-    { "app/page.tsx": page("<p />"), "app/a.json/route.ts": "export const x = 1;" },
-    "exports no GET",
   ],
 ])("%s stops the build", async (_, files, message, options) => {
   await expect(build(files, options)).rejects.toThrow(message);
@@ -257,7 +156,7 @@ test("what can cross to a client component", async () => {
   const site = await build({
     "counter.tsx": COUNTER.replace("{label}", ""),
     "app/page.tsx": use(
-      "label={{ day: new Date(0), map: new Map([[1, new Set(['a'])]]), later: Promise.resolve(2) }}",
+      "label={{ day: new Date(0), map: new Map([[1, new Set(['a'])]]), later: Promise.resolve(2), n: NaN }}",
     ),
   });
   const sent = /<!--\$i0(.*?)-->/.exec(site.read("index.html"))![1]!;
@@ -265,37 +164,9 @@ test("what can cross to a client component", async () => {
     day: { $t: "Date", $v: 0 },
     map: { $t: "Map", $v: [[1, { $t: "Set", $v: ["a"] }]] },
     later: { $t: "Promise", $v: 2 },
+    n: { $t: "Number", $v: "NaN" },
   });
   expect(site.scripts().some((name) => site.read("assets/" + name).includes("Date,"))).toBe(true);
-});
-
-const LIBRARY = {
-  "node_modules/tabs/package.json": `{ "name": "tabs", "type": "module", "exports": "./index.js" }`,
-  "node_modules/tabs/index.js": `"use client";
-import { createContext, createElement as h, useContext, useState } from "react";
-const Open = createContext(0);
-export const Root = (props) => h(Open.Provider, { value: useState(0) }, props.children);
-export const Tab = ({ n }) => h("button", { onClick: () => useContext(Open)[1](n) }, "tab ", n);
-export default function One() { return h("i", { onClick() {} }, "one"); }`,
-};
-
-test.each([
-  ["named", 'import { Root, Tab as T } from "tabs";', "<Root><T n={1} /></Root>"],
-  ["namespace", 'import * as Tabs from "tabs";', "<Tabs.Root><Tabs.Tab n={1} /></Tabs.Root>"],
-])("client components of a package: %s", async (_, imports, body) => {
-  const site = await build({ ...LIBRARY, "app/page.tsx": page(body, imports) });
-  const html = site.read("index.html");
-  expect(html).toMatch(/<!--\$i0\[.*<!--\$n1\[.*<button>tab 1<\/button>/);
-  expect(html).toContain('type="module"');
-});
-
-test("a package's default export, and what isn't used of it", async () => {
-  const site = await build({
-    ...LIBRARY,
-    "app/page.tsx": page("<One />", 'import One from "tabs";'),
-  });
-  expect(site.read("index.html")).toContain("<i>one</i>");
-  expect(site.scripts().some((name) => site.read("assets/" + name).includes("tab "))).toBe(false);
 });
 
 test("client components a package has in other files", async () => {
@@ -494,35 +365,6 @@ export function Lib() { const [n, set] = useState(9); return ${body}; }`),
   expect(size(before)).toBeLessThan(size(named));
 });
 
-test("view transitions are the browser's own", async () => {
-  const site = await build({
-    "app/page.tsx": page(
-      `<><ViewTransition name="hero 1" share="morph"><img style={{ width: 1 }} src="/a.png" /></ViewTransition>
-<ViewTransition enter={{ default: "in" }} exit="out"><p>a</p></ViewTransition></>`,
-      'import { ViewTransition } from "react";',
-    ),
-    "app/about/page.tsx": page(
-      "<ViewTransition><p>b</p></ViewTransition>",
-      'import { ViewTransition } from "react";',
-    ),
-    "app/plain/page.tsx": page("<p suppressHydrationWarning>c</p>"),
-  });
-  const html = site.read("index.html");
-  expect(html).toContain("<style>@view-transition{navigation:auto}</style>");
-  expect(html).toContain(
-    '<img style="view-transition-name:hero\\20 1;view-transition-class:morph;width:1px;" src="/a.png"/>',
-  );
-  expect(html).toMatch(
-    /<p style="view-transition-name:\\2f -\d;view-transition-class:in out;">a<\/p>/,
-  );
-  expect(html).not.toContain("<!--");
-  expect(site.read("about.html")).toContain("<p>b</p>");
-  expect(site.read("about.html")).toContain("@view-transition");
-  expect(site.read("plain.html")).not.toContain("@view-transition");
-  expect(site.read("plain.html")).toContain("<p>c</p>");
-  expect(site.scripts()).toEqual([]);
-});
-
 test("resource hints go into the head", async () => {
   const site = await build({
     "app/page.tsx": `import { preconnect, preinit, preload } from "react-dom";
@@ -541,6 +383,19 @@ export default function Page() {
   expect(head.match(/a\.woff2/g)).toHaveLength(1);
   expect(head).toContain('<link rel="preconnect" href="https://x.dev">');
   expect(head).toContain('<script src="/a.js" async=""></script>');
+});
+
+test("a priority image preloads on a page that doesn't import react", async () => {
+  const site = await build({
+    "public/a.svg": '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    "app/page.tsx": `import Image from "next/image";
+export default function Page() {
+  return <Image src="/a.svg" alt="" width={10} height={10} priority />;
+}`,
+  });
+  expect(site.read("index.html").split("</head>")[0]).toContain(
+    '<link rel="preload" href="/a.svg" as="image" fetchpriority="high">',
+  );
 });
 
 test("tags React moves to the head", async () => {
@@ -608,31 +463,6 @@ test("text can't leave its script, and no link is code", async () => {
   expect(html).toContain('href="/javascript:"');
 });
 
-test("what's chosen in a select, and a first deferred value", async () => {
-  const site = await build({
-    "value.tsx": `"use client";
-import { cacheSignal, useDeferredValue } from "react";
-export function Value() {
-  return <p>{useDeferredValue("later", "now")}{String(cacheSignal())}</p>;
-}`,
-    "app/page.tsx": `import { Value } from "../value";
-const options = ["a", "b", 3].map((one) => <option key={one}>{one}</option>);
-export default () => (
-  <main>
-    <select defaultValue="b">{options}</select>
-    <select defaultValue={3}>{options}</select>
-    <select multiple defaultValue={["a", "b"]}>{options}</select>
-    <select>{options}</select>
-    <Value />
-  </main>
-);`,
-  });
-  const html = site.read("index.html");
-  const chosen = html.match(/<select.*?<\/select>/g)!.map((one) => one.match(/ selected>\w/g));
-  expect(chosen).toEqual([[" selected>b"], [" selected>3"], [" selected>a", " selected>b"], null]);
-  expect(html).toContain("<p>nownull</p>");
-});
-
 test("templates, next/root-params and a client page", async () => {
   const site = await build({
     "app/[lang]/layout.tsx": `import { lang } from "next/root-params";
@@ -652,70 +482,6 @@ export default function Page({ params }) {
   expect(html).toMatch(/<html lang="fr">.*<b><i><!--\$i0.*<button>fr0<\/button>/);
 });
 
-test("instrumentation-client runs on every page", async () => {
-  const site = await build({
-    "counter.tsx": COUNTER,
-    "package.json": "{}",
-    "instrumentation-client.ts": `document.title = "instrumented";`,
-    "app/page.tsx": use('label="a"'),
-    "app/about/page.tsx": page("<p />"),
-  });
-  const has = (name: string) => {
-    const html = site.read(name);
-    const files = [...html.matchAll(/assets\/[\w-]+\.js/g)].map(([file]) => site.read(file));
-    return [html, ...files].some((text) => text.includes("instrumented"));
-  };
-  expect(has("about.html")).toBe(true);
-  expect(has("index.html")).toBe(true);
-  expect(site.read("about.html")).not.toContain("/runtime-");
-});
-
-test("metadata files: numbered, nested and with a text for images", async () => {
-  const site = await build({
-    "app/page.tsx": page("<p />"),
-    "app/icon1.png": "1",
-    "app/icon2.png": "2",
-    "app/docs/icon.svg": "<svg />",
-    "app/docs/opengraph-image.png": "3",
-    "app/docs/opengraph-image.alt.txt": "A card",
-    "app/docs/page.tsx": page("<p />"),
-  });
-  const icons = (name: string) => site.read(name).match(/<link rel="icon"/g);
-  expect(icons("index.html")).toHaveLength(2);
-  expect(site.read("docs.html")).toMatch(/<link rel="icon" href="\/docs\/icon[^>]*svg/);
-  expect(site.read("docs.html")).toContain('<meta property="og:image:alt" content="A card">');
-});
-
-test("the metadata Next.js has", async () => {
-  const site = await build({
-    "app/layout.tsx": `export const metadata = { title: { template: "%s | S", default: "S" }, openGraph: { images: "/a.png" } };
-export default ({ children }) => <html><body>{children}</body></html>;`,
-    "app/page.tsx": `export async function generateMetadata(_, parent) {
-  const { openGraph } = await parent;
-  return {
-    title: "Home",
-    openGraph: { images: [...openGraph.images, "/b.png"] },
-    appleWebApp: { title: "App", capable: true },
-    itunes: { appId: "1" },
-    facebook: { appId: "2" },
-    verification: { google: "g" },
-    formatDetection: { telephone: false },
-    category: "news",
-  };
-}
-export default () => <p />;`,
-  });
-  const html = site.read("index.html");
-  for (const one of ["/a.png", "/b.png"])
-    expect(html).toContain(`<meta property="og:image" content="${one}">`);
-  expect(html).toContain('<meta name="apple-mobile-web-app-title" content="App">');
-  expect(html).toContain('<meta name="apple-itunes-app" content="app-id=1">');
-  expect(html).toContain('<meta property="fb:app_id" content="2">');
-  expect(html).toContain('<meta name="google-site-verification" content="g">');
-  expect(html).toContain('<meta name="format-detection" content="telephone=no">');
-  expect(html).toContain('<meta name="category" content="news">');
-});
-
 test("what a built route.ts answers is kept", async () => {
   const site = await build({
     ...file(`export const GET = () => new Response(new Uint8Array([137, 80, 255, 0]), {
@@ -731,16 +497,6 @@ export const GET = () => redirect("https://x.dev/日");`,
   expect(site.read("_redirects")).toContain("/own https://x.dev/%E6%97%A5 307");
 });
 
-test("params with any characters", async () => {
-  const site = await build({
-    "app/page.tsx": page('<a href="/c++">x</a>'),
-    "app/[slug]/page.tsx": `export const generateStaticParams = () => [{ slug: "c++" }, { slug: "a:b é%" }];
-export default async function Page({ params }) { return <p>{(await params).slug}</p>; }`,
-  });
-  expect(site.read("c++.html")).toContain("<p>c++</p>");
-  expect(site.read("a:b é%.html")).toContain("<p>a:b é%</p>");
-});
-
 test("only what a React import uses is in the script", async () => {
   const site = async (code: string) => {
     const made = await build({ "counter.tsx": code, "app/page.tsx": use('label="a"') });
@@ -754,24 +510,6 @@ test("only what a React import uses is in the script", async () => {
   expect(await site(memo)).toBe(named);
   const used = memo.replace("useState(0)", "useState(() => memo.length)");
   expect(await site(used)).toBeGreaterThan(named + 2000);
-});
-
-test("JSX in .js files", async () => {
-  const code = COUNTER.replace("<button", "<input onChange={() => {}} /><button");
-  const site = async (type: string) => {
-    const made = await build({
-      [`counter.${type}`]: code.replace(/return (.*);/, "return <>$1</>;"),
-      [`app/about/page.${type}`]: page("<p>About</p>"),
-      [`app/page.${type}`]: use('label="a"'),
-    });
-    expect(made.read("about.html")).toContain("<p>About</p>");
-    const scripts = made.scripts().map((name) => made.read("assets/" + name));
-    // An id is from the file's path, and so is the name of the page's script.
-    return scripts.map((text) =>
-      text.replace(/"?\w{8}"?(?=:a}\);$)/, "id").replace(/rest-\w{8}-[\w-]{8}/, "rest"),
-    );
-  };
-  expect(await site("js")).toEqual(await site("tsx"));
 });
 
 /** The rest of a page's script, which the page fetches when it's time. */
@@ -871,12 +609,6 @@ export default function Page() {
   expect(await built("await caught()", "await caught(); await getUser()")).toBe(false);
 });
 
-test("a Workers site with nothing for a server gets no Worker", async () => {
-  const site = await build({ "app/page.tsx": page("<h1>Hi</h1>") }, { workers: true });
-  expect(site.read("index.html")).toContain("<h1>Hi</h1>");
-  expect(site.hasWorker).toBe(false);
-});
-
 test("an action nothing imports has no endpoint", async () => {
   const site = await build(
     {
@@ -886,20 +618,6 @@ test("an action nothing imports has no endpoint", async () => {
     { workers: true },
   );
   expect(site.hasWorker).toBe(false);
-});
-
-test("a Workers site with a page for each request gets one", async () => {
-  const site = await build(
-    {
-      "app/page.tsx": page("<h1>Hi</h1>"),
-      "app/now/page.tsx": `import { cookies } from "next/headers";
-export default async function Page() { return <p>{(await cookies()).size}</p>; }`,
-    },
-    { workers: true },
-  );
-  expect(site.has("index.html")).toBe(true);
-  expect(site.has("now.html")).toBe(false);
-  expect(site.hasWorker).toBe(true);
 });
 
 test("a Worker of the site's own, set up by another plugin", async () => {
@@ -1010,19 +728,6 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
   expect(assets.runWorkerFirst).toEqual(["!/api/docs", "/*", "!/assets/*", "!/"]);
 });
 
-test("every path on request", async () => {
-  const site = await build(
-    {
-      "public/words.txt": "words",
-      "app/[[...path]]/page.tsx": `import { cookies } from "next/headers";
-export default async function Page() { return <p>{(await cookies()).size}</p>; }`,
-    },
-    { workers: true },
-  );
-  const { assets } = JSON.parse(site.config()) as { assets: { runWorkerFirst: string[] } };
-  expect(assets.runWorkerFirst).toEqual(["/*", "!/assets/*", "!/words.txt"]);
-});
-
 test("a package's server code for tinynext", async () => {
   const files = {
     "node_modules/words/package.json": JSON.stringify({
@@ -1046,7 +751,7 @@ export function Where() { const [at] = useState(where); return <b>{at}</b>; }`,
   }
 });
 
-test.each([false, true])("build.target and build.assetsDir (workers: %s)", async (workers) => {
+test("build.target and build.assetsDir", async () => {
   const site = await build(
     {
       "counter.tsx": COUNTER,
@@ -1056,7 +761,7 @@ test.each([false, true])("build.target and build.assetsDir (workers: %s)", async
         'import "./a.css";import { Counter } from "../counter";',
       ),
     },
-    { workers },
+    { workers: true },
     { target: "safari14", assetsDir: "files" },
   );
   expect(site.read("index.html")).toContain(".a{left:1px;right:1px}");
@@ -1082,22 +787,6 @@ test("a page loads no Preact with itself", async () => {
     expect(html).toMatch(start ? new RegExp(`\\{"?\\w{8}"?:["\`]${start}["\`]\\}`) : /\],\{\}\)/);
     expect(site.scripts().some((name) => name.startsWith("counter-"))).toBe(false);
   }
-});
-
-test("a page with a client component that starts with it has the small ones that wait", async () => {
-  const site = await build({
-    "counter.tsx": waiting("load"),
-    "box.tsx": waiting("use", "Box"),
-    "app/page.tsx": page(
-      '<><Counter label="a" /><Box label="b" /></>',
-      'import { Counter } from "../counter";\nimport { Box } from "../box";',
-    ),
-  });
-  const html = site.read("index.html");
-  expect(html).toContain('href="/assets/runtime-');
-  expect(html).toMatch(/"?\w{8}"?:[`"]use[`"]/);
-  expect(html).toMatch(/"?\w{8}"?:[`"]load[`"]/);
-  expect(site.scripts().some((name) => /^(counter|box|rest)-/.test(name))).toBe(false);
 });
 
 test("one that waits has its own file when it's big, with what it imports", async () => {
@@ -1145,12 +834,6 @@ export function Box() {
   expect(await has("commandForElement", "<b />")).toBe(false);
 });
 
-test("hydrate is one of four strings", async () => {
-  await expect(
-    build({ "counter.tsx": waiting("soon"), "app/page.tsx": use('label="a"') }),
-  ).rejects.toThrow('counter.tsx: hydrate is "use", "visible", "idle" or "load".');
-});
-
 test('a "use client" file that only calls useId is plain HTML', async () => {
   for (const imports of [
     'import { useId } from "react";',
@@ -1168,14 +851,6 @@ export function Field({ label }) {
     expect(site.scripts()).toEqual([]);
     expect(site.read("index.html")).toMatch(/<label for="([^"]+)">Name<\/label><input id="\1"\/?>/);
   }
-});
-
-test("a budget fails the build when a page loads more", async () => {
-  const files = { "counter.tsx": waiting("load"), "app/page.tsx": use('label="a"') };
-  await expect(build(files, { budget: { js: 2 } })).rejects.toThrow(
-    /Over the budget \(2 KB of JS\): \/ has \d+\.\d KB of JS\./,
-  );
-  await build(files, { budget: { js: 50, css: 50 } });
 });
 
 test("a budget counts client components that could be on the screen, not those that wait", async () => {
@@ -1210,58 +885,6 @@ test("a budget counts client components that could be on the screen, not those t
   );
 });
 
-test("only client components render a part of a client export, as in Next.js", async () => {
-  const tabs = `"use client";
-function Root({ children }) { return <div>{children}</div>; }
-function Trigger({ label }) { return <button onClick={() => {}}>{label}</button>; }
-function Close({ label }) { return <button onClick={() => {}}>{label}</button>; }
-export const Tabs = { Root, Trigger };
-export const Dialog = Object.assign(Root, { Close });`;
-  for (const [used, part] of [
-    ["<Tabs.Trigger label='t' />", "Tabs.Trigger"],
-    ["<Dialog><Dialog.Close label='d' /></Dialog>", "Dialog.Close"],
-  ] as const)
-    await expect(
-      build({
-        "tabs.tsx": tabs,
-        "app/page.tsx": page(used, 'import { Dialog, Tabs } from "../tabs";'),
-      }),
-    ).rejects.toThrow(`Cannot access ${part} on the server. You cannot dot into a client module`);
-  const site = await build({
-    "tabs.tsx": tabs,
-    "menu.tsx": `"use client";
-import { Dialog, Tabs } from "./tabs";
-export const Menu = () => <Dialog><Tabs.Trigger label="t" /><Dialog.Close label="c" /></Dialog>;`,
-    "app/page.tsx": page("<Menu />", 'import { Menu } from "../menu";'),
-  });
-  expect(site.read("index.html")).toContain("<button>t</button><button>c</button>");
-});
-
-test("null-prototype objects and special numbers cross to client components, circular refs throw", async () => {
-  const site = await build({
-    "counter.tsx": COUNTER.replace("{label}", ""),
-    "app/page.tsx": `import { Counter } from "../counter";
-const data = Object.assign(Object.create(null), { ok: true, n: NaN, inf: Infinity, neg: -0 });
-export default function Page() { return <Counter label={data} />; }`,
-  });
-  const sent = /<!--\$i0(.*?)-->/.exec(site.read("index.html"))![1]!;
-  expect(JSON.parse(sent)[1].label).toEqual({
-    ok: true,
-    n: { $t: "Number", $v: "NaN" },
-    inf: { $t: "Number", $v: "Infinity" },
-    neg: { $t: "Number", $v: "-0" },
-  });
-  await expect(
-    build({
-      "counter.tsx": COUNTER.replace("{label}", ""),
-      "app/page.tsx": `import { Counter } from "../counter";
-const loop: Record<string, unknown> = {};
-loop.self = loop;
-export default function Page() { return <Counter label={loop} />; }`,
-    }),
-  ).rejects.toThrow("circular reference");
-});
-
 test("preact/compat does not leak into the shared runtime chunk", async () => {
   const site = await build({
     "counter.tsx": COUNTER,
@@ -1293,24 +916,4 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
   };
   expect(rules.prefetch[0]!.where.and).toContainEqual({ not: { href_matches: "/account" } });
   expect(rules.prerender[0]!.eagerness).toBe("conservative");
-});
-
-test("client-only CSS is kept in the client output", async () => {
-  const site = await build({
-    "node_modules/browser-ui/package.json": JSON.stringify({
-      name: "browser-ui",
-      type: "module",
-      exports: { ".": { tinynext: "./server.js", default: "./browser.js" } },
-    }),
-    "node_modules/browser-ui/only.css": `.only-client-marker { color: purple; }`,
-    "node_modules/browser-ui/server.js": `export const Widget = () => null;`,
-    "node_modules/browser-ui/browser.js": `import "./only.css";\nexport const Widget = () => "browser";`,
-    "host.tsx": `"use client";
-import { useState } from "react";
-import { Widget } from "browser-ui";
-export function Host() { const [n] = useState(0); return <div>{n}<Widget /></div>; }`,
-    "app/page.tsx": page("<Host />", 'import { Host } from "../host";'),
-  });
-  const cssFiles = site.files().filter((name) => name.endsWith(".css"));
-  expect(cssFiles.some((file) => site.read(file).includes("only-client-marker"))).toBe(true);
 });

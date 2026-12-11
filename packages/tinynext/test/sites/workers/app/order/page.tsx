@@ -1,8 +1,6 @@
 import { cookies } from "next/headers";
 import { Suspense } from "react";
 
-import { remember } from "../contact/actions";
-
 async function Live({ name }: { name: string }) {
   const { size } = await cookies();
   return <p id={name}>{`${name} ${size}`}</p>;
@@ -28,9 +26,6 @@ export default function Page() {
         <Section name="first" wait={later ? 0 : 20} />
         <Section name="second" wait={later ? 20 : 0} />
       </Suspense>
-      <form id="bound" action={remember.bind(null, "name", "Cy")}>
-        <button>Remember</button>
-      </form>
     </main>
   );
 }

@@ -1,12 +1,5 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-
 import { defineConfig } from "vite-plus";
 import type { UserConfig } from "vite-plus";
-
-/** The tsrs that comes with Vite+, which also type checks. */
-const vitePlus = createRequire(import.meta.resolve("vite-plus"));
-const tsrs = path.join(path.dirname(vitePlus.resolve("tsrs/package.json")), "bin/tsrs");
 
 const ignore = [
   "**/node_modules/**",
@@ -21,7 +14,7 @@ const ignore = [
 
 const pack = {
   format: "esm",
-  dts: { generator: "tsgo", tsgo: { path: tsrs } },
+  dts: { generator: "tsrs" },
   deps: {
     neverBundle: [/^virtual:/, /^node:/, "cloudflare:workers", "preact", "react"],
   },

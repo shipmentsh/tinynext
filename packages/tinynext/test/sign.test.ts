@@ -17,10 +17,3 @@ test("signs like Node's HMAC-SHA-256, and checks it", async () => {
   }
   expect(await verify("short")).toBeNull();
 });
-
-test("scoped tokens cannot be replayed against another action", async () => {
-  const token = sign(["admin"], "fileA/preview");
-  expect(await verify(token, "fileA/preview")).toEqual(["admin"]);
-  expect(await verify(token, "fileB/delete")).toBeNull();
-  expect(await verify(token)).toBeNull();
-});

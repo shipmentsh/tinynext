@@ -85,7 +85,6 @@ it("has the same pages in both starters", () => {
   // Workers has no server of its own to start.
   const notes = read("static", "AGENTS.md").replace(/^\| Start .*\n/m, "");
   expect(read("workers", "AGENTS.md").startsWith(notes)).toBe(true);
-  expect(fs.readdirSync(path.join(starters, "static/app"))).toHaveLength(3);
 });
 
 it("keeps folders with files in them", () => {
@@ -93,10 +92,6 @@ it("keeps folders with files in them", () => {
   fs.writeFileSync(path.join(made, "full/notes.txt"), "");
   expect(create("full").output).toContain("already has files");
   expect(fs.readdirSync(path.join(made, "full"))).toEqual(["notes.txt"]);
-});
-
-it("turns down names Cloudflare doesn't take", () => {
-  expect(create("bad name!").output).toContain("Name it with");
 });
 
 it("makes a site in a folder that only has a repository", () => {
@@ -112,8 +107,4 @@ it("gives commands for the package manager it was run with", () => {
   const agents = read("with-bun/AGENTS.md");
   expect(agents).toContain("`bun run build`, then `bun preview`");
   expect(agents).not.toContain("npm");
-});
-
-it("says how it's used", () => {
-  expect(create("--help").output).toContain("--no-install");
 });

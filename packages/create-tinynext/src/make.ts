@@ -25,10 +25,10 @@ const setWorkerName = (dir: string, name: string) =>
   );
 
 /** The commands in AGENTS.md, for the package manager it was made with. */
-const setCommands = (dir: string) =>
-  edit(path.join(dir, "AGENTS.md"), (text) =>
-    text.replaceAll(/`npm run (\w+)`/g, (_, name: string) => `\`${script(name)}\``),
-  );
+export const commands = (text: string) =>
+  text.replaceAll(/`npm run (\w+)`/g, (_, name: string) => `\`${script(name)}\``);
+
+const setCommands = (dir: string) => edit(path.join(dir, "AGENTS.md"), commands);
 
 /** npm leaves .gitignore files out of packages, so it's written here. */
 const writeGitignore = (dir: string) =>

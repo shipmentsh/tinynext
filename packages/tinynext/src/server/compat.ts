@@ -1,9 +1,7 @@
 // What `react` and `react-dom` are for packages, where the server renders them.
 import compat from "preact/compat";
 
-import { collectHints } from "../client/hints.js";
 import * as react19 from "../client/react19.js";
-import { tag } from "./metadata.js";
 import { Shared, maybeStore, reading } from "./store.js";
 import { ViewTransition } from "./transition.js";
 
@@ -17,13 +15,6 @@ export {
   useTransition,
 } from "../client/react19.js";
 export { ViewTransition, cache };
-
-collectHints((name, attributes) => {
-  const lower = Object.entries(attributes).map(([key, value]) => [key.toLowerCase(), value]);
-  maybeStore()?.hints.add(
-    tag(name, Object.fromEntries(lower)) + (name === "script" ? "</script>" : ""),
-  );
-});
 
 const RESULT = Symbol();
 

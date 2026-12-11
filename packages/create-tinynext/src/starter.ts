@@ -13,7 +13,7 @@ export const IGNORED = [
 ];
 
 /** A starter's folder: beside dist/ in the package, at the root in the repository. */
-const starterDir = (name: string) => {
+export const starterDir = (name: string) => {
   const packed = fileURLToPath(new URL(`../starters/${name}`, import.meta.url));
   return fs.existsSync(packed)
     ? packed

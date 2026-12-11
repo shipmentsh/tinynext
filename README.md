@@ -22,6 +22,10 @@ npm create tinynext
 
 Needs Node 24+. For agents, see [`docs/agents.md`](https://tinynext.dev/docs/agents.md).
 
+### Migrate from Next.js
+
+Run the same command in an existing Next.js project to convert it. It updates your config, dependencies and Tailwind, migrates `next.config`, and lists anything left to do by hand.
+
 ## Pages
 
 Files in `app/` are server components. They render to static HTML at build time and send no JavaScript.

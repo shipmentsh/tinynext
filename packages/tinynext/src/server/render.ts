@@ -6,12 +6,22 @@ import { usesParams } from "virtual:tinynext/env";
 
 import { ActionForm, isAction } from "../client/form.js";
 import type { Action } from "../client/form.js";
+import { collectHints } from "../client/hints.js";
 import type { Rendered } from "../document.js";
 import "./elements.js";
 import { takeHead } from "./head.js";
 import { Inside } from "./islands.js";
-import { reading, store } from "./store.js";
+import { tag } from "./metadata.js";
+import { maybeStore, reading, store } from "./store.js";
 import { nameTransitions } from "./transition.js";
+
+// Resource hints, such as those of next/image and react-dom's preload, go into the page's head.
+collectHints((name, attributes) => {
+  const lower = Object.entries(attributes).map(([key, value]) => [key.toLowerCase(), value]);
+  maybeStore()?.hints.add(
+    tag(name, Object.fromEntries(lower)) + (name === "script" ? "</script>" : ""),
+  );
+});
 
 type Async = (props: object) => Promise<ComponentChildren>;
 interface Pending {
