@@ -1,1 +1,1 @@
-{ "extends": "tinynext/tsconfig", "include": ["app", "*.ts"] }
+{ "extends": "tinynext/tsconfig" }
