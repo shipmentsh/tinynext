@@ -15,6 +15,7 @@ import { inline } from "./inline.js";
 import { jsx } from "./jsx.js";
 import { mdx } from "./mdx.js";
 import { packages } from "./packages.js";
+import { pathAliases } from "./paths.js";
 import { findAppDir } from "./routes.js";
 import { Site, runtime } from "./site.js";
 import type { Options } from "./site.js";
@@ -168,7 +169,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       return {
         appType: isPreview && !site.server ? "mpa" : "custom",
         builder: {},
-        resolve: { dedupe: ["preact"], tsconfigPaths: true },
+        resolve: { dedupe: ["preact"], tsconfigPaths: true, alias: await pathAliases(site.root) },
         optimizeDeps: shared(OURS),
         build: { modulePreload: { polyfill: false } },
         define: Object.fromEntries(

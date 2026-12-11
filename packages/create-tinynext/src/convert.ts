@@ -219,10 +219,13 @@ const setPackage = (dir: string, target: Target) => {
     if (
       name.endsWith(":vinext") ||
       /opennextjs-cloudflare|vinext-cloudflare|^wrangler /.test(command)
-    )
+    ) {
       delete scripts[name];
-    const next = /^(?:next|vinext) (dev|build|start|lint)\b/.exec(command)?.[1];
-    if (next) scripts[name] = scriptFor(target, next)!;
+      continue;
+    }
+    // Vite+ has vp, not vite.
+    const run = /^(next|vinext|vite)(?: (dev|build|start|lint|preview))?(?:\s|$)/.exec(command);
+    if (run) scripts[name] = scriptFor(target, run[2] === "preview" ? "start" : (run[2] ?? "dev"))!;
   }
   scripts.preview ??= "vp preview";
   scripts.format ??= "vp check --fix";
@@ -369,7 +372,8 @@ const removeOpenNext = (dir: string, left: string[]) => {
       .replaceAll(/^\s*const \{ env \} = (await )?getCloudflareContext\([^)]*\);\n/gm, "")
       .replaceAll(/\(await getCloudflareContext\([^)]*\)\)\.env\b/g, "env")
       .replaceAll(/getCloudflareContext\([^)]*\)\.env\b/g, "env");
-    if (/getCloudflareContext/.test(changed.replace(/^import .*\n/gm, ""))) {
+    const used = changed.replace(/^import .*\n|^\s*\/\/.*$|\/\*[\s\S]*?\*\//gm, "");
+    if (used.includes("getCloudflareContext")) {
       left.push(
         `${path.relative(dir, file)} uses getCloudflareContext() for more than env. Use \`env\`, \`waitUntil\` and \`exports\` from "cloudflare:workers".`,
       );

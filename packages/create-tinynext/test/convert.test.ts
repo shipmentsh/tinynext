@@ -97,7 +97,21 @@ export default defineConfig([...nextVitals]);
   "public/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20"></svg>',
   "src/app/layout.tsx": layout,
   "src/app/page.tsx": page,
-  "src/app/about/page.tsx": "export default function About() {\n  return <h1>About</h1>;\n}\n",
+  "src/app/about/page.tsx": `import { title } from "@/lib/about";
+
+export default function About() {
+  return <h1>{title}</h1>;
+}
+`,
+  "src/lib/about.ts": 'export const title = "About";\n',
+  "src/posts/first.ts": 'export const text = "First post";\n',
+  "src/app/posts/[slug]/page.tsx": `export const generateStaticParams = () => [{ slug: "first" }];
+
+export default async function Post({ params }: { params: Promise<{ slug: string }> }) {
+  const { text } = await import(\`@/posts/\${(await params).slug}.ts\`);
+  return <p>{text}</p>;
+}
+`,
 };
 
 it("turns a create-next-app site into one that builds and checks", { timeout: 120000 }, () => {
@@ -147,7 +161,8 @@ export default nextConfig;
   const html = read(dir, "dist/index.html");
   expect(html).toContain('<link rel="preload" href="/logo.svg" as="image"');
   expect(html).not.toMatch(/<script(?! type="speculationrules")/);
-  expect(has(dir, "dist/about.html") || has(dir, "dist/about/index.html")).toBe(true);
+  expect(read(dir, "dist/about.html")).toContain("<h1>About</h1>");
+  expect(read(dir, "dist/posts/first.html")).toContain("<p>First post</p>");
   const checked = spawnSync(bin, ["lint"], { cwd: dir, encoding: "utf8" });
   expect(checked.status, checked.stdout + checked.stderr).toBe(0);
 });
@@ -349,9 +364,13 @@ it("turns an OpenNext site's Wrangler config and getCloudflareContext into tinyn
         "@opennextjs/cloudflare": "^1.21.0",
       },
     },
+    // As C3 makes it.
     "next.config.ts": `const nextConfig = { reactStrictMode: true };
 export default nextConfig;
-import("@opennextjs/cloudflare").then((m) => m.initOpenNextCloudflareForDev());
+
+// Enable calling \`getCloudflareContext()\` in \`next dev\`.
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
+initOpenNextCloudflareForDev();
 `,
     "open-next.config.ts": "export default {};\n",
     ".dev.vars": "NEXTJS_ENV=development\n",
@@ -389,6 +408,7 @@ export async function GET() {
   expect(converted.output).toContain("for Cloudflare Workers");
   expect(converted.output).toContain("routes isn't carried over");
   expect(converted.output).toContain("src/app/api/other/route.ts uses getCloudflareContext()");
+  expect(converted.output).not.toContain("next.config.ts uses getCloudflareContext()");
 
   for (const file of ["wrangler.jsonc", "open-next.config.ts", ".dev.vars", "next.config.ts"])
     expect(has(dir, file)).toBe(false);
@@ -506,6 +526,22 @@ export default defineConfig({
   expect(scripts.deploy).toBe("cf deploy");
   expect(Object.keys(dependencies).sort()).toEqual(["date-fns", "preact", "tinynext"]);
   expect(devDependencies).not.toHaveProperty(["@vitejs/plugin-rsc"]);
+});
+
+it("runs a create-vinext-app site's vite scripts with vp", () => {
+  const dir = site("vinext-scripts", {
+    ...vinextApp,
+    "package.json": {
+      ...vinextApp["package.json"],
+      scripts: { dev: "vite dev", build: "vite build", start: "vite preview" },
+    },
+  });
+  expect(convert(dir).status).toBe(0);
+  expect(JSON.parse(read(dir, "package.json")).scripts).toMatchObject({
+    dev: "vp dev",
+    build: "vp build",
+    start: "vp preview",
+  });
 });
 
 it("leaves a vinext site whose Vite config has plugins of its own", () => {

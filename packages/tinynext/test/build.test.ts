@@ -324,6 +324,38 @@ test.each([
   expect(site.read("index.html")).toContain('type="module"');
 });
 
+test("import() of a template that starts with a tsconfig path", async () => {
+  const site = await build({
+    "tsconfig.json": `{
+      // As create-next-app has it.
+      "compilerOptions": { "paths": { "@/*": ["./*"] } },
+    }`,
+    "posts/a.ts": `export const text = "post a";`,
+    "posts/b.ts": `export const text = "post b";`,
+    "app/[name]/page.tsx": `export const generateStaticParams = () => [{ name: "a" }, { name: "b" }];
+export default async function Page({ params }) {
+  const { text } = await import(\`@/posts/\${(await params).name}.ts\`);
+  return <p>{text}</p>;
+}`,
+  });
+  expect(site.read("a.html")).toContain("<p>post a</p>");
+  expect(site.read("b.html")).toContain("<p>post b</p>");
+});
+
+test("tsconfig paths from a file it extends", async () => {
+  const site = await build({
+    "../base.json": `{ "compilerOptions": { "paths": { "~/*": ["./common/*"] } } }`,
+    "../common/notes/c.ts": `export const text = "note c";`,
+    "tsconfig.json": `{ "extends": "../base.json" }`,
+    "app/notes/[name]/page.tsx": `export const generateStaticParams = () => [{ name: "c" }];
+export default async function Page({ params }) {
+  const { text } = await import(\`~/notes/\${(await params).name}.ts\`);
+  return <p>{text}</p>;
+}`,
+  });
+  expect(site.read("notes/c.html")).toContain("<p>note c</p>");
+});
+
 test("code from outside the project", async () => {
   const site = await build(
     {

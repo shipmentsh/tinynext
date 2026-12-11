@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "preact": "11.2.0",
+    "preact": "11.3.0",
     "tinynext": "workspace:*"
   },
   "devDependencies": {
