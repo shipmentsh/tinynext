@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import pkg from "../package.json" with { type: "json" };
+import tinynext from "../../tinynext/package.json" with { type: "json" };
 import { fromWrangler, isPlainVinextConfig, rewriteEntry, withoutVinext } from "./cloudflare.ts";
 import { commands } from "./make.ts";
 import { managerFiles } from "./manager.ts";
@@ -209,7 +209,7 @@ const setPackage = (dir: string, target: Target) => {
   site.dependencies = {
     ...site.dependencies,
     ...starter.dependencies,
-    tinynext: `^${pkg.version}`,
+    tinynext: `^${tinynext.version}`,
   };
   site.devDependencies = { ...site.devDependencies, ...starter.devDependencies };
   if (tailwind4) site.devDependencies["@tailwindcss/vite"] = tailwind!;

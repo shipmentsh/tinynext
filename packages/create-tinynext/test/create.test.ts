@@ -67,7 +67,6 @@ describe.each(["static", "workers"])("%s", (site) => {
 const starters = path.join(import.meta.dirname, "../../../starters");
 
 it("has the versions tested here", () => {
-  expect(pkg.version).toBe(tinynext.version);
   for (const site of ["static", "workers"]) {
     const { dependencies, devDependencies } = JSON.parse(
       fs.readFileSync(path.join(starters, site, "package.json"), "utf8"),

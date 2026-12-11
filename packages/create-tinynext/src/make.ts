@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import pkg from "../package.json" with { type: "json" };
+import tinynext from "../../tinynext/package.json" with { type: "json" };
 import type { Site } from "./ask.ts";
 import { managerFiles, script } from "./manager.ts";
 import { copyStarter, IGNORED } from "./starter.ts";
@@ -14,7 +14,7 @@ const setPackage = (dir: string, name: string) =>
   edit(path.join(dir, "package.json"), (text) => {
     const site = JSON.parse(text);
     site.name = name;
-    site.dependencies.tinynext = `^${pkg.version}`;
+    site.dependencies.tinynext = `^${tinynext.version}`;
     return `${JSON.stringify(site, null, 2)}\n`;
   });
 
