@@ -359,3 +359,69 @@ test("notFound() under a loading.tsx", async ({ page }) => {
   await expect(page.locator("h1")).toHaveText("Nothing here");
   await expect(page.locator("#loading")).toHaveCount(0);
 });
+
+test("middleware runs before what its matcher names", async ({ request }) => {
+  const about = await request.get("/about");
+  expect(about.headers()["x-matched"]).toBe("/about");
+  expect((await request.get("/")).headers()["x-matched"]).toBeUndefined();
+  const away = await request.get("/guarded", { maxRedirects: 0 });
+  expect(away.status()).toBe(307);
+  expect(away.headers().location).toMatch(/\/about$/);
+  const past = await request.get("/guarded", { headers: { cookie: "pass=1" } });
+  expect(await past.text()).toContain("past the middleware");
+  const renamed = await request.get("/renamed");
+  expect(renamed.status()).toBe(200);
+  expect(await renamed.text()).toBe(await about.text());
+});
+
+test("a page that revalidates is kept, and made again after", async ({ page, request, dev }) => {
+  await page.goto("/kept");
+  await expect(page.locator("#visitor")).toHaveText("Ada ran");
+  if (dev) return;
+  const made = async () => /id="made">(\d+)/.exec(await (await request.get("/kept")).text())![1]!;
+  const first = await made();
+  expect(await made()).toBe(first);
+  // What a visitor's request has is in its live parts, never in the page that's kept.
+  const kept = await request.get("/kept", { headers: { cookie: "name=Grace" } });
+  expect(await kept.text()).not.toContain("Grace");
+  // Middleware runs for it, which a CDN in front wouldn't.
+  expect(kept.headers()["cache-control"]).toBeUndefined();
+  await new Promise((done) => setTimeout(done, 2100));
+  expect(await made()).toBe(first);
+  await expect.poll(made).not.toBe(first);
+
+  const before = await made();
+  await page.goto("/kept");
+  await page.locator("#remake").click();
+  await expect(page.locator("#made")).not.toHaveText(before);
+  expect(await made()).toBe(await page.locator("#made").textContent());
+});
+
+test("a rewritten page's live parts are those of where it went", async ({ page }) => {
+  await page.goto("/swapped");
+  await expect(page.locator("#visitor")).toContainText("Ada");
+  await expect(page).toHaveURL(/\/swapped$/);
+});
+
+test("a route.ts that revalidates keeps GET, made without the request", async ({
+  request,
+  dev,
+}) => {
+  if (dev) return;
+  const made = async (query = "") => (await (await request.get(`/api/kept${query}`)).json()).made;
+  const first = await made();
+  expect(await made("?page=2")).toBe(first);
+  const answer = await request.get("/api/kept");
+  expect(answer.headers()["cache-control"]).toBe("s-maxage=2, stale-while-revalidate=31535998");
+  const head = await request.head("/api/kept");
+  expect(head.status()).toBe(200);
+  expect(await head.text()).toBe("");
+  expect((await request.post("/api/kept")).status()).toBe(204);
+  // One that reads the request is made for each.
+  expect(await (await request.get("/api/kept/who", { headers: { cookie: "a=1" } })).text()).toBe(
+    "a=1",
+  );
+  expect(await (await request.get("/api/kept/who", { headers: { cookie: "b=2" } })).text()).toBe(
+    "b=2",
+  );
+});

@@ -85,8 +85,13 @@ test("rules another one covers", () => {
 });
 
 test("files Next.js has and this doesn't are named", () => {
-  expect(() => scan("app/@modal/page.tsx")).toThrow("parallel and intercepting routes");
-  expect(() => scan("middleware.ts")).toThrow("middleware.ts isn't supported");
+  expect(() => scan("app/(.)photo/page.tsx")).toThrow("intercepting routes aren't supported");
+  expect(() => scan("app/@modal/page.tsx")).toThrow(
+    "app/@modal/page.tsx: there's no page at its path, so app/default.tsx is needed.",
+  );
+  expect(() => scan("app/global-error.tsx")).toThrow("app/global-error.tsx isn't supported");
+  expect(() => scan("instrumentation.ts")).toThrow("instrumentation.ts isn't supported");
+  expect(() => scan("middleware.ts", "proxy.ts")).toThrow("do the same");
   expect(() => scan("next.config.mjs")).toThrow("next.config.mjs isn't supported");
   expect(() => scan("app/docs/not-found.tsx")).toThrow("only app/not-found is supported");
 });

@@ -138,12 +138,26 @@ export const readNextConfig = (dir: string) => {
   const empty = { file, read: true, images: undefined, redirects: [], headers: [], left };
   if (!file) return empty;
 
+  // OpenNext's dev setup starts Wrangler, so it's left out of a copy beside the config.
+  const code = fs.readFileSync(path.join(dir, file), "utf8");
+  const run = code.includes("initOpenNextCloudflareForDev") ? `.tinynext-${file}` : file;
+  if (run !== file)
+    fs.writeFileSync(
+      path.join(dir, run),
+      code.replaceAll(/^.*initOpenNextCloudflareForDev.*$/gm, ""),
+    );
   const loaded = spawnSync(
     process.execPath,
-    ["--input-type=module", "-e", LOAD, path.join(dir, file)],
+    ["--input-type=module", "-e", LOAD, path.join(dir, run)],
     // What the config logs goes to stdout, so the options come on a pipe of their own.
-    { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe", "pipe"] },
+    {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe", "pipe"],
+      timeout: 30000,
+    },
   );
+  if (run !== file) fs.rmSync(path.join(dir, run));
   let config: Read | undefined;
   try {
     if (loaded.status === 0) config = JSON.parse(loaded.output[3] as string) as Read;

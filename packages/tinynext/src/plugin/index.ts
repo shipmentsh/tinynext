@@ -328,8 +328,13 @@ export default function tinynext(options: Options = {}): PluginOption[] {
       if (name === "client")
         return modules.filter(({ url, importers }) => importers.size || !url.endsWith("?direct"));
       if (name !== "ssr") return;
-      // Routes read the alt text of images, besides which files there are.
-      const isNew = type !== "update" || file.endsWith(".alt.txt");
+      // Routes read the alt text of images, and whether code lists its images or sitemaps, besides which files there are.
+      const isNew =
+        type !== "update" ||
+        file.endsWith(".alt.txt") ||
+        /\/((apple-)?icon|opengraph-image|twitter-image)\d*\.[jt]sx?$|\/sitemap\.[jt]sx?$/.test(
+          file,
+        );
       if (isNew) site.forgetRoutes();
       const inApp = file.startsWith(`${normalizePath(findAppDir(site.root))}/`);
       const isCode = /\.([jt]sx?|mdx)$/.test(file);

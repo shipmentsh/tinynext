@@ -13,12 +13,19 @@ export const host: Host = {
       return made.response().body;
     };
   },
+  // In each data center, as Cloudflare's cache is.
+  pages: {
+    get: (key) => cache().match(key),
+    put: (key, response) => cache().put(key, response),
+    delete: (key) => cache().delete(key),
+  },
   async keep(key, make, after) {
-    const cache = (caches as unknown as { default: Cache }).default;
-    const kept = await cache.match(key);
+    const kept = await cache().match(key);
     if (kept) return kept;
     const made = await make();
-    if (made) after.push(() => cache.put(key, made.clone()));
+    if (made) after.push(() => cache().put(key, made.clone()));
     return made;
   },
 };
+
+const cache = () => (caches as unknown as { default: Cache }).default;

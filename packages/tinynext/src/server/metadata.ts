@@ -1,6 +1,9 @@
 import { escapeHtml } from "../document.js";
 import type { Metadata, ResolvedMetadata, Robots, Viewport } from "../next/index.js";
 
+/** The param that picks one of the files generateImageMetadata or generateSitemaps lists. */
+export const ID = "__id";
+
 export interface MetadataModule {
   metadata?: Metadata;
   generateMetadata?: (props: object, parent: Promise<object>) => Metadata | Promise<Metadata>;
@@ -11,6 +14,8 @@ export interface MetadataModule {
 /** What files beside a page add to it. */
 export interface Links {
   head: string;
+  /** Icons drawn by code with generateImageMetadata, which says what they are. */
+  icons?: (ImageFile & { rel: string })[];
   openGraph?: ImageFile[];
   twitter?: ImageFile[];
 }
@@ -29,11 +34,21 @@ export interface ImageFile {
   height?: number;
   /** The code that draws it, and what loads that. */
   file?: string;
+  /** Whether that code lists the images with generateImageMetadata. */
+  many?: boolean;
   load?: () => Promise<ImageModule>;
 }
 
 /** What such code exports beside its function. */
 export interface ImageModule {
+  alt?: string;
+  size?: { width: number; height: number };
+  contentType?: string;
+  generateImageMetadata?: (props: { params: object }) => ImageEntry[] | Promise<ImageEntry[]>;
+}
+
+export interface ImageEntry {
+  id: string | number;
   alt?: string;
   size?: { width: number; height: number };
   contentType?: string;

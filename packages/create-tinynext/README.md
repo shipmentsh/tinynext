@@ -18,7 +18,7 @@ npm create tinynext my-site -- --workers
 
 ## From Next.js
 
-Run it in a Next.js site's folder, or name that folder, to convert the site in place:
+Run it in a Next.js site's folder, or name that folder, to convert the site in place. Sites on OpenNext's Cloudflare adapter or on vinext work too:
 
 ```bash
 cd my-next-site

@@ -24,15 +24,12 @@ function covers(path: string, page: string, type?: "layout" | "page") {
   return type === "layout" || want.length === have.length;
 }
 
-/** There's no cache, so this only loads the page that called the action again. */
+/** In a server action: the page that revalidate keeps there is made again, and the one that called the action loads again if this names it. */
 export function revalidatePath(path: string, type?: "layout" | "page") {
-  const { request, url } = store();
+  const { request, url, forget } = store();
   if (!request || !url.pathname.startsWith("/_actions/"))
     throw new Error("revalidatePath only works in a server action.");
   const from = request.headers.get("referer");
-  if (from && !covers(path, new URL(from).pathname, type))
-    throw new Error(
-      `revalidatePath("${path}") names another page. tinynext has no cache, so it only loads the page that called the action again.`,
-    );
-  refresh();
+  if (!from || covers(path, new URL(from).pathname, type)) refresh();
+  if (!/\[/.test(path)) forget.push(new URL(path, url));
 }

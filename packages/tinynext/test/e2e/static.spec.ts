@@ -554,3 +554,21 @@ test("one that starts with the page, wherever it is", { tag: "@build" }, async (
   expect(await page.locator('link[rel=modulepreload][href*="/runtime-"]').count()).toBe(1);
   await expect(page.locator("#loaded")).toHaveAttribute("data-started", "true");
 });
+
+test("parallel routes, with a client component in one", async ({ page, request }) => {
+  await page.goto("/panels");
+  await expect(page.locator("h1")).toHaveText("Panels");
+  const side = page.locator("aside button");
+  await expect(side).toHaveAttribute("data-on", "true");
+  await side.click();
+  await expect(side).toHaveText("side 1");
+  await page.goto("/panels/more");
+  await expect(page.locator("aside #side")).toHaveText("nothing here");
+  const head = page.locator('meta[property="og:image"]');
+  await expect(head).toHaveCount(2);
+  const wide = await head.first().getAttribute("content");
+  expect(wide).toBe("https://example.com/panels/opengraph-image/wide.png");
+  const image = await request.get("/panels/opengraph-image/tall.png");
+  expect(image.headers()["content-type"]).toBe("image/png");
+  expect((await image.body()).readUInt32BE(16)).toBe(60);
+});

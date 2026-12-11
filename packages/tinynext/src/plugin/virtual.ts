@@ -59,7 +59,9 @@ start(handler);`;
 export default {
   async fetch(request) {
     const asked = await request.json();
-    return Response.json(asked.file ? await app.prerender(asked) : await app.list());
+    return Response.json(
+      asked.file ? await app.prerender(asked) : asked.middleware ? await app.middleware() : await app.list(),
+    );
   },
 };`;
     case "app":
@@ -78,7 +80,7 @@ export default {
         hostCode(site, environment),
         `export const dev = ${site.dev}, server = ${site.server}, usesParams = ${all || site.uses.has("useParams")}, resizes = ${site.resizes};`,
         // Never in the browser's code.
-        `export const key = ${text(environment === "client" ? "" : site.key)};`,
+        `export const key = ${text(environment === "client" ? "" : site.key)}, version = ${text(site.version)};`,
       ].join("\n");
     case "flags":
       return Object.entries({ ...site.flags, DEV: site.dev })
@@ -128,9 +130,14 @@ export const tagsFor = (route) => tags[route.file] ?? { head: "", foot: "" };`;
       files.map(({ file, ...image }) =>
         file ? `{ url: ${text(image.url)}, load: ${load(file)} }` : text(image),
       );
-    const links = ({ head, openGraph, twitter }: Links) =>
+    const links = ({ head, icons, openGraph, twitter }: Links) =>
       [
         `head: ${text(head)}`,
+        ...(icons
+          ? [
+              `icons: [${icons.map(({ rel, url, file }) => `{ rel: ${text(rel)}, url: ${text(url)}, load: ${load(file!)} }`).join(", ")}]`,
+            ]
+          : []),
         ...(openGraph ? [`openGraph: [${images(openGraph).join(", ")}]`] : []),
         ...(twitter ? [`twitter: [${images(twitter).join(", ")}]`] : []),
       ].join(", ");
@@ -144,7 +151,7 @@ export const tagsFor = (route) => tags[route.file] ?? { head: "", foot: "" };`;
   load: ${load(route.file)},
   layouts: [${route.layouts.map(load).join(", ")}],
   files: ${text(filesOf(route))},
-  links: { ${links(route.links)} },${route.error ? `\n  error: { load: ${load(route.error.file)}, layouts: ${route.error.layouts} },` : ""}${site.shared.has(route.file) ? "\n  shared: true," : ""}${site.listed.has(route.file) ? `\n  paths: ${text(site.listed.get(route.file))},` : ""}
+  links: { ${links(route.links)} },${route.slots ? `\n  slots: [${route.slots.map((slot) => `{ name: ${text(slot.name)}, layout: ${slot.layout}, file: ${text(slot.file)}, load: ${load(slot.file)}, layouts: [${slot.layouts.map(load).join(", ")}] }`).join(", ")}],` : ""}${route.error ? `\n  error: { load: ${load(route.error.file)}, layouts: ${route.error.layouts} },` : ""}${site.shared.has(route.file) ? "\n  shared: true," : ""}${site.listed.has(route.file) ? `\n  paths: ${text(site.listed.get(route.file))},` : ""}${site.kept.has(route.file) ? `\n  keep: ${site.kept.get(route.file)},` : ""}
 }`;
     };
     const has = ({ file }: RouteFile) => all || site.dynamic?.has(file);
@@ -153,11 +160,16 @@ export const tagsFor = (route) => tags[route.file] ?? { head: "", foot: "" };`;
     const actions = [...(answers ? site.actionFiles() : [])].map(
       ([id, file]) => `${text(id)}: ${load(file)}`,
     );
+    const { middleware } = site.routes();
+    if (middleware && !site.server)
+      throw new Error(
+        `tinynext: ${middleware} needs a server. Use tinynext({ server: true }), or { workers: true } for Cloudflare Workers.`,
+      );
     return `import { createApp } from ${text(runtime("server/app"))};
-export default createApp({
+${middleware ? `import { middleware } from ${text(runtime("server/middleware"))};\n` : ""}export default createApp({
 routes: [${kept.map(code).join(", ")}],
 notFound: ${notFound && has(notFound) ? code(notFound) : "null"},
-actions: {${actions.join(", ")}},
+actions: {${actions.join(", ")}},${middleware ? `\nmiddleware: middleware(${load(middleware)}, ${text(site.assetsDir)}),` : ""}
 });
 ${site.dev ? hot : ""}`;
   }

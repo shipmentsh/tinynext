@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import pkg from "../package.json" with { type: "json" };
+import { fromWrangler, isPlainVinextConfig, rewriteEntry, withoutVinext } from "./cloudflare.ts";
 import { commands } from "./make.ts";
 import { managerFiles } from "./manager.ts";
 import { CONFIG_FILES, readNextConfig } from "./next-config.ts";
@@ -37,6 +38,13 @@ const REPLACED = [
   "@tailwindcss/turbopack",
   "@tailwindcss/postcss",
   "@tailwindcss/webpack",
+  "@opennextjs/cloudflare",
+  "wrangler",
+  "vinext",
+  "@vinext/cloudflare",
+  "react-server-dom-webpack",
+  "@vitejs/plugin-react",
+  "@vitejs/plugin-rsc",
 ];
 
 const SKIPPED = new Set([
@@ -53,12 +61,24 @@ const readJson = <T>(file: string) => JSON.parse(fs.readFileSync(file, "utf8")) 
 const writeJson = (file: string, value: unknown) =>
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
-/** Whether `dir` has a Next.js site. */
-export const isNextSite = (dir: string) => {
+/** A Next.js site as is, on OpenNext's Cloudflare adapter, or on vinext. */
+export type Kind = "next" | "opennext" | "vinext";
+
+/** What kind of Next.js site `dir` has, if it has one. */
+export const kindOf = (dir: string): Kind | undefined => {
   const file = path.join(dir, "package.json");
-  if (!fs.existsSync(file)) return false;
-  const { dependencies = {}, devDependencies = {} } = readJson<Package>(file);
-  return "next" in dependencies || "next" in devDependencies;
+  if (!fs.existsSync(file)) return;
+  const { dependencies, devDependencies } = readJson<Package>(file);
+  const all = { ...dependencies, ...devDependencies };
+  if ("vinext" in all) return "vinext";
+  if ("@opennextjs/cloudflare" in all) return "opennext";
+  if ("next" in all) return "next";
+};
+
+/** Where a site runs already, when that's known: OpenNext and vinext's Cloudflare setup are Workers. */
+export const targetOf = (dir: string, kind: Kind): Target | undefined => {
+  if (kind === "opennext") return "workers";
+  if (kind === "vinext" && fs.existsSync(path.join(dir, "cloudflare.config.ts"))) return "workers";
 };
 
 /** Whether git has changes in `dir` that aren't committed. */
@@ -82,12 +102,15 @@ function* sources(dir: string): Generator<string> {
 
 /** Why the site needs a server, if it does. */
 export const serverReason = (dir: string) => {
+  const middleware = middlewareFile(dir);
+  if (middleware) return `${middleware} runs before its pages`;
   for (const file of sources(dir)) {
     const code = fs.readFileSync(file, "utf8");
     const name = path.relative(dir, file);
     if (/^\s*["']use server["']/m.test(code)) return `${name} has server actions`;
     if (/from\s+["']next\/headers["']/.test(code)) return `${name} reads cookies or headers`;
     if (/dynamic\s*=\s*["']force-dynamic["']/.test(code)) return `${name} renders on each request`;
+    if (/export\s+const\s+revalidate\s*=\s*[1-9]/.test(code)) return `${name} revalidates`;
     if (
       /(^|[/\\])route\.[jt]sx?$/.test(name) &&
       /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/.test(code)
@@ -192,7 +215,13 @@ const setPackage = (dir: string, target: Target) => {
   if (tailwind4) site.devDependencies["@tailwindcss/vite"] = tailwind!;
   const scripts = (site.scripts ??= {});
   for (const [name, command] of Object.entries(scripts)) {
-    const next = /^next (dev|build|start|lint)\b/.exec(command)?.[1];
+    // OpenNext's and vinext's own, and Wrangler's types.
+    if (
+      name.endsWith(":vinext") ||
+      /opennextjs-cloudflare|vinext-cloudflare|^wrangler /.test(command)
+    )
+      delete scripts[name];
+    const next = /^(?:next|vinext) (dev|build|start|lint)\b/.exec(command)?.[1];
     if (next) scripts[name] = scriptFor(target, next)!;
   }
   scripts.preview ??= "vp preview";
@@ -281,20 +310,18 @@ const setGitignore = (dir: string) => {
   );
 };
 
+const middlewareFile = (dir: string) =>
+  ["middleware", "proxy"]
+    .flatMap((name) =>
+      ["", "src/"].flatMap((at) => ["ts", "js"].map((type) => `${at}${name}.${type}`)),
+    )
+    .find((file) => fs.existsSync(path.join(dir, file)));
+
 /** What tinynext doesn't do, which the site has. */
 const unsupported = (dir: string) => {
   const left: string[] = [];
   if (has(dir, "pages", "src/pages"))
     left.push("pages/ is the Pages Router, which tinynext doesn't have. Move its pages to app/.");
-  for (const at of [".", "src"])
-    for (const name of ["middleware", "proxy"])
-      for (const ending of ["ts", "js"]) {
-        const file = path.join(at, `${name}.${ending}`);
-        if (fs.existsSync(path.join(dir, file)))
-          left.push(
-            `${path.normalize(file)}: there's no middleware. Move what it does into pages or route.ts.`,
-          );
-      }
   return left;
 };
 
@@ -329,22 +356,57 @@ const replaceEslint = (dir: string, left: string[]) => {
   }
 };
 
+/** OpenNext's config and dev variables, and its getCloudflareContext() as `env` from Workers. */
+const removeOpenNext = (dir: string, left: string[]) => {
+  fs.rmSync(path.join(dir, "open-next.config.ts"), { force: true });
+  const vars = path.join(dir, ".dev.vars");
+  if (fs.existsSync(vars) && /^(NEXTJS_ENV=\w+\s*)?$/.test(fs.readFileSync(vars, "utf8")))
+    fs.rmSync(vars);
+  for (const file of sources(dir)) {
+    const code = fs.readFileSync(file, "utf8");
+    if (!code.includes("@opennextjs/cloudflare")) continue;
+    const changed = code
+      .replaceAll(/^\s*const \{ env \} = (await )?getCloudflareContext\([^)]*\);\n/gm, "")
+      .replaceAll(/\(await getCloudflareContext\([^)]*\)\)\.env\b/g, "env")
+      .replaceAll(/getCloudflareContext\([^)]*\)\.env\b/g, "env");
+    if (/getCloudflareContext/.test(changed.replace(/^import .*\n/gm, ""))) {
+      left.push(
+        `${path.relative(dir, file)} uses getCloudflareContext() for more than env. Use \`env\`, \`waitUntil\` and \`exports\` from "cloudflare:workers".`,
+      );
+      continue;
+    }
+    fs.writeFileSync(
+      file,
+      changed.replace(
+        /^import \{ getCloudflareContext \} from ["']@opennextjs\/cloudflare["'];?$/m,
+        'import { env } from "cloudflare:workers";',
+      ),
+    );
+  }
+};
+
 const VITE_CONFIGS = ["ts", "mts", "js", "mjs", "cjs"].map((ending) => `vite.config.${ending}`);
 const has = (dir: string, ...files: string[]) =>
   files.some((file) => fs.existsSync(path.join(dir, file)));
 
 /** Why the site in `dir` can't be converted, if it can't. */
-export const cantConvert = (dir: string) => {
+export const cantConvert = (dir: string, kind: Kind) => {
   const vite = VITE_CONFIGS.find((file) => has(dir, file));
-  if (vite) return `It already has a ${vite}. Add tinynext() to its plugins instead.`;
+  if (vite && kind !== "vinext")
+    return `It already has a ${vite}. Add tinynext() to its plugins instead.`;
+  if (vite && !isPlainVinextConfig(fs.readFileSync(path.join(dir, vite), "utf8")))
+    return `${vite} has plugins besides vinext's. Swap vinext() and cloudflare() in it for tinynext({ workers: true }) by hand.`;
   if (has(dir, "pages", "src/pages") && !has(dir, "app", "src/app"))
     return "tinynext has the App Router only. Move pages/ to app/ first.";
 };
 
 /** Turns the Next.js site in `dir` into a tinynext one, and says what's left to do by hand. */
-export const convert = (dir: string, target: Target) => {
+export const convert = (dir: string, target: Target, kind: Kind = "next") => {
   const config = readNextConfig(dir);
   const left = [...config.left];
+  const wrangler = kind === "opennext" ? fromWrangler(dir, path.basename(dir)) : undefined;
+  left.push(...(wrangler?.left ?? []));
+  for (const file of VITE_CONFIGS) fs.rmSync(path.join(dir, file), { force: true });
 
   const { name, tailwind } = setPackage(dir, target);
   const options = {
@@ -355,7 +417,20 @@ export const convert = (dir: string, target: Target) => {
   fs.writeFileSync(path.join(dir, "vite.config.ts"), viteConfig(options, tailwind));
   if (tailwind) removePostcss(dir);
   setAgents(dir, target);
-  if (target === "workers" && !fs.existsSync(path.join(dir, "cloudflare.config.ts")))
+  const cloudflareConfig = path.join(dir, "cloudflare.config.ts");
+  if (wrangler?.config) {
+    fs.writeFileSync(cloudflareConfig, wrangler.config);
+    fs.rmSync(path.join(dir, wrangler.file!));
+  }
+  if (kind === "vinext" && fs.existsSync(cloudflareConfig)) {
+    const own = withoutVinext(fs.readFileSync(cloudflareConfig, "utf8"));
+    fs.writeFileSync(cloudflareConfig, own);
+    rewriteEntry(dir, own, left);
+    if (own.includes("vinext"))
+      left.push("cloudflare.config.ts still has vinext in it: take it out.");
+  }
+  if (kind === "opennext") removeOpenNext(dir, left);
+  if (target === "workers" && !fs.existsSync(cloudflareConfig))
     fs.writeFileSync(
       path.join(dir, "cloudflare.config.ts"),
       fs

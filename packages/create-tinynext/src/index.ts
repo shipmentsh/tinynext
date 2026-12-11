@@ -6,7 +6,7 @@ import { intro, log, note, outro } from "@clack/prompts";
 import { args } from "./args.ts";
 import { askConvert } from "./ask-convert.ts";
 import { ask } from "./ask.ts";
-import { cantConvert, convert, isNextSite } from "./convert.ts";
+import { cantConvert, convert, kindOf } from "./convert.ts";
 import { copy } from "./copy.ts";
 import { install, nextSteps } from "./install.ts";
 import { makeSite } from "./make.ts";
@@ -20,12 +20,13 @@ async function create() {
   intro(copy.intro);
   const [given] = positionals;
   const dir = path.resolve(given ?? ".");
-  if (isNextSite(dir)) {
-    const cant = cantConvert(dir);
+  const kind = kindOf(dir);
+  if (kind) {
+    const cant = cantConvert(dir, kind);
     if (cant) stop(cant);
     useManagerOf(dir);
-    const target = await askConvert(dir, values.workers);
-    const left = convert(dir, target);
+    const target = await askConvert(dir, kind, values.workers);
+    const left = convert(dir, target, kind);
     log.success(copy.converted(given ?? ".", target));
     for (const item of left) log.warn(item);
     if (values.install) install(dir, given ?? ".");

@@ -1,6 +1,6 @@
 {
   "name": "tinynext",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Write Next.js, ship zero JavaScript by default. Hydrates with Preact when needed.",
   "keywords": [
     "app-router",

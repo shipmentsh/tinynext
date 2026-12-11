@@ -24,7 +24,7 @@ Needs Node 24+. For agents, see [`docs/agents.md`](https://tinynext.dev/docs/age
 
 ### Migrate from Next.js
 
-Run the same command in an existing Next.js project to convert it. It updates your config, dependencies and Tailwind, migrates `next.config`, and lists anything left to do by hand.
+Run the same command in an existing Next.js, OpenNext or vinext project to convert it. It updates your config, dependencies and Tailwind, migrates `next.config`, and lists anything left to do by hand.
 
 ## Pages
 
@@ -117,7 +117,9 @@ export default function Page() {
 | Live `<Suspense>` | Read `cookies()`, `headers()` or `searchParams` inside `<Suspense>` while the shell stays static. |
 | Dynamic pages     | Read request data outside `<Suspense>`, or export `dynamic = "force-dynamic"`.                    |
 | Server actions    | Add `"use server"` to a file or function and pass it to a `<form>` or client component.           |
-| API routes        | Export `GET`, `POST`, etc. from `route.ts`.                                                       |
+| API routes        | Export `GET`, `POST`, etc. from `route.ts`.                                                                     |
+| Revalidation      | Export `revalidate = 60` to cache a page and refresh it in the background, or clear it with `revalidatePath()`. |
+| Middleware        | Add `middleware.ts` or `proxy.ts` with `config.matcher` for redirects, rewrites and auth checks.                |
 
 ### Cloudflare Workers
 
@@ -156,11 +158,11 @@ export default defineConfig({
 
 | Area               | Included                                                                                                                      |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Routing            | `app/` layouts, pages, loading, error and `not-found`, route groups, dynamic segments, `generateStaticParams`, `route.ts`     |
+| Routing            | `app/` layouts, pages, loading, error and `not-found`, route groups, dynamic segments, parallel routes, `generateStaticParams`, `route.ts`, and with a server, middleware and `revalidate` |
 | Assets & SEO       | `next/image`, `next/font`, `next/og`, `metadata`, `generateMetadata`, `sitemap.ts`, `robots.ts`, `manifest.ts`, social images |
 | Navigation & forms | `next/link`, `next/navigation`, `next/form`, `next/script`, `next/dynamic`, Speculation Rules prefetching                     |
 | Content & UI       | `.mdx` pages and imports, Tailwind CSS, shadcn/ui, Base UI, `nuqs` and standard React libraries                               |
-| Not supported      | Middleware, ISR, `"use cache"`, parallel and intercepting routes, `next.config` (the build tells you if one is used)          |
+| Not supported      | `"use cache"`, intercepting routes, `next.config` (the build tells you if one is used) |
 
 ## Commands
 

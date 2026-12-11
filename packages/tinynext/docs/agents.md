@@ -38,7 +38,12 @@ npm install -D vite @types/react @types/react-dom
 - on Tailwind 4, swaps `@tailwindcss/postcss` or `@tailwindcss/turbopack` for `@tailwindcss/vite`, and deletes a PostCSS config with only Tailwind in it. Tailwind 3 keeps its PostCSS config, which Vite reads.
 - deletes `next-env.d.ts` and an ESLint config with only Next.js's rules, so `vp check` lints. It drops the `next` plugin and `.next` files from `tsconfig.json`, adds `tinynext/types`, and puts the starter's notes in `AGENTS.md` in place of Next.js's. It keeps the site's package manager, and adds the settings pnpm and Yarn need.
 
-It lists what's left to do by hand: options it didn't carry over, `env`, `basePath`, rules with `has` or `missing`, rewrites to other sites, middleware, and ESLint configs with other rules. Then `npm run build` names anything else that isn't supported.
+Sites on OpenNext's Cloudflare adapter or on vinext are for Workers, so it doesn't ask:
+
+- OpenNext: `wrangler.jsonc` becomes `cloudflare.config.ts` with the site's bindings and vars, without OpenNext's caches. `const { env } = getCloudflareContext()` becomes `import { env } from "cloudflare:workers"`. It deletes `open-next.config.ts`, and the `opennextjs-cloudflare` and `wrangler` scripts.
+- vinext: it replaces `vite.config.ts` when it only has vinext's plugins, and takes vinext's entry, caches and asset rules out of `cloudflare.config.ts`, keeping the site's own bindings and exports. A Worker of the site's own that wrapped `vinext/server/fetch-handler` wraps `tinynext/worker`. It deletes the `*:vinext` scripts.
+
+It lists what's left to do by hand: options it didn't carry over, `env`, `basePath`, rules with `has` or `missing`, rewrites to other sites, and ESLint configs with other rules. Then `npm run build` names anything else that isn't supported.
 
 `vite.config.ts`:
 
@@ -138,8 +143,10 @@ export default defineConfig({ plugins: [tinynext({ server: true })] });
 | --- | --- |
 | Live part in a static page | Put `<Suspense>` around a component that reads `cookies()`, `headers()`, `searchParams` or `connection()` |
 | Page rendered for each request | Read one of those outside `<Suspense>`, have a `[param]` folder without `generateStaticParams`, or export `dynamic = "force-dynamic"` |
-| Server actions | A file that starts with `"use server"`, or a function in a server component that does. Such a function can't use variables of the function around it: pass them with `bind`. Values bound on the server are signed, so the browser can't change them, but they're in the page, so don't bind secrets. Each build signs with a new key, so a page open from before a deploy loads again when it calls one; to keep the key, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in the environment of the build, not in `.env`. Arguments from the browser can be anything, so check them in the action. Arguments and results are plain JSON, up to 1 MB. One that sets a cookie or calls `revalidatePath` or `refresh` loads the page again, so what it returns isn't shown. There's no cache, so `revalidatePath` can only name that page, or a layout around it. Forms work without JavaScript, except that they don't show `useActionState`'s result |
+| Server actions | A file that starts with `"use server"`, or a function in a server component that does. Such a function can't use variables of the function around it: pass them with `bind`. Values bound on the server are signed, so the browser can't change them, but they're in the page, so don't bind secrets. Each build signs with a new key, so a page open from before a deploy loads again when it calls one; to keep the key, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in the environment of the build, not in `.env`. Arguments from the browser can be anything, so check them in the action. Arguments and results are plain JSON, up to 1 MB. One that sets a cookie or calls `refresh`, or `revalidatePath` naming that page or a layout around it, loads the page again, so what it returns isn't shown. `revalidatePath` also drops the copy `revalidate` kept of the path it names. A path with `[param]` in it drops none. Forms work without JavaScript, except that they don't show `useActionState`'s result |
 | API routes | `route.ts` with any method. A `GET` that doesn't read the request is built as a file, unless it exports `dynamic = "force-dynamic"` |
+| Pages kept for a time | `export const revalidate = 60` in a page, a layout or a `GET` route.ts, with a server. The first request makes it as the build would, with its live parts fetched apart, and it's kept for 60 seconds. After that, a request gets the kept one while the next is made. Each deploy starts over. On Workers it's kept in the cache of each data center, which workers.dev doesn't have, and `revalidatePath` drops it in that data center only. On Node.js it's kept in memory, up to 64 MB. A `route.ts` keeps what `GET` answers, made without the request: one that reads it, its query string included, is made for each request. Without a server, the page is built once |
+| Middleware | `middleware.ts` or `proxy.ts` beside `app/`, with a server, as in Next.js: `config.matcher` with `has` and `missing`, `NextResponse.next()` with request headers, `rewrite()`, `redirect()`, and cookies. It runs for the paths its matcher names, built pages too, but never files in `assets/`. A live part counts as its page's path, so a rewrite gives it the parts of where the page went. A server action counts as the page in its `Referer` header, and runs without middleware when there's none, so an action checks who's calling it itself. A page `revalidate` keeps isn't kept by a CDN in front when middleware runs for it, unless the middleware sets `cache-control`. On Workers, Cloudflare bills each request to those paths, since the Worker runs first |
 
 Pages the build rendered are files, which are served without running any of the site's code.
 
@@ -205,14 +212,14 @@ Pages rendered for each request and client components can ask for images the bui
 
 `page.mdx` is a page and any `.mdx` file can be imported, compiled by [Sätteri](https://github.com/bruits/satteri). `mdx-components.tsx` is optional, and a file's frontmatter is the variable `frontmatter`, such as in `export const metadata = { title: frontmatter.title }`. Tables and other GitHub Markdown work. `tinynext({ mdx: { features, mdastPlugins, hastPlugins } })` has Sätteri's options, such as a plugin for highlighting. Remark and rehype plugins don't work in it.
 
-`opengraph-image.tsx`, `twitter-image.tsx`, `icon.tsx` and `apple-icon.tsx` draw PNGs with `ImageResponse` from `next/og`, for each page `generateStaticParams` lists. [Takumi](https://takumi.kane.tw) draws them. A font of yours is `fetch(new URL("./font.ttf", import.meta.url))`, and goes in `fonts`.
+`opengraph-image.tsx`, `twitter-image.tsx`, `icon.tsx` and `apple-icon.tsx` draw PNGs with `ImageResponse` from `next/og`, for each page `generateStaticParams` lists. With `generateImageMetadata`, they draw one for each it lists, at `icon/<id>.png`, and the function gets `id` as a promise. `generateSitemaps` in `sitemap.ts` works the same way, at `sitemap/<id>.xml`. [Takumi](https://takumi.kane.tw) draws them. A font of yours is `fetch(new URL("./font.ttf", import.meta.url))`, and goes in `fonts`.
 
 ## What's supported
 
 | | |
 | --- | --- |
-| Files | `layout`, `template`, `page`, `not-found` in `app/` itself, `error` (when a client component fails, and with a server when the page does), `loading` (with a server), `route`, `instrumentation-client`, `sitemap`, `robots`, `manifest`, `page.mdx`, icons and social images as files or code, groups, dynamic and catch-all segments, in `app/` or `src/app/` |
-| Exports | `metadata`, `generateMetadata`, `viewport`, `generateViewport`, `generateStaticParams`, `dynamic`: `"force-dynamic"` (with a server), `"force-static"` and `"error"` |
+| Files | `layout`, `template`, `page`, `default`, `not-found` and `global-not-found` in `app/` itself, `error` (when a client component fails, and with a server when the page does), `loading` (with a server), `route`, `instrumentation-client`, `middleware` or `proxy` (with a server), `sitemap`, `robots`, `manifest`, `page.mdx`, icons and social images as files or code, groups, parallel routes, dynamic and catch-all segments, in `app/` or `src/app/` |
+| Exports | `metadata`, `generateMetadata`, `viewport`, `generateViewport`, `generateStaticParams`, `dynamic`: `"force-dynamic"` (with a server), `"force-static"` and `"error"`, `revalidate` (with a server), `dynamicParams = false`, `generateImageMetadata`, `generateSitemaps` |
 | Modules | `next/link`, `next/form`, `next/script`, `next/image`, `next/font/google`, `next/font/local`, `next/og`, `next/dynamic`, `next/navigation`, `next/error`, `next/root-params`, `next/headers`, `next/cache` (`revalidatePath`, `refresh`), `next/server`, `server-only`, `client-only` |
 | React | Hooks, `Suspense`, `cache`, `useActionState`, `useFormStatus`, `useOptimistic`, `ViewTransition`, resource hints such as `preload`, and `preact/compat`. `formAction` with functions and server actions. In server components, `<title>`, `<meta>`, `<link>`, async scripts, and styles with `precedence` move to the head, and each is there once |
 | Styles | Anything Vite has: CSS, CSS Modules, Tailwind's plugin, Sass |
@@ -221,9 +228,11 @@ Pages rendered for each request and client components can ask for images the bui
 
 In the HTML, a link, form or image with a `javascript:` URL does nothing.
 
-Not supported: parallel and intercepting routes, `middleware` and `proxy`, `next.config`, `instrumentation`, `default`, `global-error`, `global-not-found`, `forbidden` and `unauthorized` files, ISR (`revalidate`, `dynamicParams`, `"use cache"`), `generateSitemaps`, `generateImageMetadata`, `next`'s options in `fetch`, Vite's `base`. The build says so when a site uses one, and TypeScript does for `next` written in a `fetch` call.
+Not supported: intercepting routes, `next.config`, `instrumentation`, `global-error`, `forbidden` and `unauthorized` files, `dynamicParams = true`, `"use cache"`, `revalidateTag`, `next`'s options in `fetch`, Vite's `base`. The build says so when a site uses one, and TypeScript does for `next` written in a `fetch` call.
 
-A `[param]` folder with `generateStaticParams` has the pages it lists, and the rest are 404. Redirects are `redirect()` in a page, or a `public/_redirects` file.
+A `[param]` folder with `generateStaticParams` has the pages it lists, and the rest are 404.
+
+A parallel route, an `@folder`, is passed to the layout beside it by its name. Each link loads a whole page, so a slot without a page for the path shows its `default.tsx`, as Next.js does when the page is reloaded. A path only an `@folder` has uses the `default.tsx` beside the folders as its page. `global-not-found` is the 404 page for every path, without the layouts, so it has its own `<html>` and `<body>`. Redirects are `redirect()` in a page, or a `public/_redirects` file.
 
 Navigation is the browser's own: every link loads a page, and the browser fetches links before they're clicked where it can (speculation rules).
 

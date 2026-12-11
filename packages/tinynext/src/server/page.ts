@@ -6,8 +6,8 @@ import { toDocument, toJson } from "../document.js";
 import type { Rendered } from "../document.js";
 import { clientOf, mark } from "./islands.js";
 import type { Later } from "./islands.js";
-import { head } from "./metadata.js";
-import type { ImageFile } from "./metadata.js";
+import { ID, head, tag } from "./metadata.js";
+import type { ImageEntry, ImageFile, ImageModule } from "./metadata.js";
 import { renderPage } from "./render.js";
 import { fill } from "./routing.js";
 import type { Module, Params, Route } from "./routing.js";
@@ -53,6 +53,18 @@ export async function page(
   const own = await (failed ? route.error!.load() : route.load());
   layouts.forEach((module, i) => configure(module, route.files[i]!));
   configure(own, route.file);
+  // Parallel routes, each in its own layouts, for the layout they're passed to.
+  const slots: Record<string, ComponentChildren>[] = [];
+  for (const slot of failed ? [] : (route.slots ?? [])) {
+    const [module, ...around] = await Promise.all(
+      [slot.load, ...slot.layouts].map((load) => load()),
+    );
+    configure(module!, slot.file);
+    let inner: ComponentChildren = h(module!.default, props);
+    for (const layout of around.reverse())
+      inner = h(layout.default, { params: props.params, children: inner });
+    (slots[slot.layout] ??= {})[slot.name] = inner;
+  }
   const above = failed ? layouts.slice(0, route.error!.layouts) : layouts;
   // An error.tsx that's a client component shows where it is when one fails in the browser.
   const catcher = !failed && route.error && clientOf((await route.error.load()).default);
@@ -70,22 +82,46 @@ export async function page(
     if (catcher && i === route.error!.layouts - 1) tree = catching(tree);
     tree = LOADING.test(route.files[i]!)
       ? h(Suspense, { fallback: h(layout.default, null) }, tree)
-      : h(layout.default, { params: props.params, children: tree });
+      : h(layout.default, { params: props.params, children: tree, ...slots[i] });
   }
   if (catcher && !route.error!.layouts) tree = catching(tree);
+  // Images drawn by code, each with what it says of itself, or what generateImageMetadata lists.
   const images = async (files: ImageFile[] = []) =>
-    Promise.all(
-      files.map(async ({ load, ...image }): Promise<ImageFile> => {
-        if (!load) return image;
-        const { alt, size, contentType = "image/png" } = await load();
-        return { url: fill(image.url, params), type: contentType, ...size, alt };
-      }),
-    );
+    (
+      await Promise.all(
+        files.map(async ({ load, ...image }): Promise<ImageFile[]> => {
+          if (!load) return [image];
+          const module: ImageModule = await load();
+          const list: ImageEntry[] = module.generateImageMetadata
+            ? await module.generateImageMetadata({ params })
+            : [{ id: "", ...module }];
+          return list.map(({ id, alt, size, contentType = "image/png" }) => ({
+            url: fill(image.url, { ...params, [ID]: String(id) }),
+            type: contentType,
+            ...size,
+            alt,
+          }));
+        }),
+      )
+    ).flat();
+  const icons = async () =>
+    (
+      await Promise.all(
+        route.links.icons!.map(async ({ rel, ...icon }) =>
+          (await images([icon]))
+            .map(({ url, type, width, height }) =>
+              tag("link", { rel, href: url, ...(width && { sizes: `${width}x${height}` }), type }),
+            )
+            .join(""),
+        ),
+      )
+    ).join("");
   const modules = [...above, ...(failed ? [] : [own])];
   async function metadata() {
     const { openGraph, twitter } = route.links;
     const links = {
       ...route.links,
+      ...(route.links.icons && { head: route.links.head + (await icons()) }),
       ...(openGraph && { openGraph: await images(openGraph) }),
       ...(twitter && { twitter: await images(twitter) }),
       path: url.pathname,
@@ -110,7 +146,7 @@ export const document = (route: Route, rendered: Rendered) =>
     headers: { "content-type": HTML, "cache-control": "private, no-store" },
   });
 
-const UNSUPPORTED = ["revalidate", "dynamicParams", "generateSitemaps"];
+const UNSUPPORTED = ["dynamicParams"];
 
 /** What Next.js has in a route's exports. */
 export function configure(module: Module, file: string) {
@@ -120,6 +156,16 @@ export function configure(module: Module, file: string) {
     store().dynamic = module.dynamic;
   else if (module.dynamic !== undefined && module.dynamic !== "auto")
     throw new Error(`${file}: dynamic = ${JSON.stringify(module.dynamic)} isn't supported.`);
+  const { revalidate } = module;
+  if (typeof revalidate === "number" && revalidate > 0 && revalidate < Infinity)
+    store().keep = Math.min(store().keep ?? Infinity, revalidate);
+  else if (
+    revalidate !== undefined &&
+    revalidate !== false &&
+    revalidate !== 0 &&
+    revalidate !== Infinity
+  )
+    throw new Error(`${file}: revalidate = ${JSON.stringify(revalidate)} isn't supported.`);
   for (const name of UNSUPPORTED)
     if (module[name]) throw new Error(`${file}: ${name} isn't supported.`);
 }

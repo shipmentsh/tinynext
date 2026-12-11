@@ -11,3 +11,5 @@ export declare const resizes: boolean;
 export declare const usesParams: boolean;
 /** The secret that signs what server actions are bound to, on the server only. */
 export declare const key: string;
+/** This build's. */
+export declare const version: string;

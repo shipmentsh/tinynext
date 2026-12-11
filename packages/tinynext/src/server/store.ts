@@ -17,6 +17,8 @@ export interface Store {
   cookies?: Cookies;
   setCookies: string[];
   revalidate: boolean;
+  /** Pages revalidatePath names, whose kept copies go. */
+  forget: URL[];
   after: (() => Promise<void>)[];
   memo: Map<unknown, unknown>;
   /** Async components, by their props. */
@@ -29,6 +31,8 @@ export interface Store {
   islands: Set<string>;
   /** Whether one live part is being rendered, so its markers are kept. */
   part: boolean;
+  /** The least `revalidate` of the page and its layouts, in seconds. */
+  keep?: number;
   /** A file's `dynamic` that keeps the page static: the request reads as empty, or stops the build. */
   dynamic?: "force-static" | "error";
 }
@@ -53,6 +57,7 @@ export function run<T>(init: Partial<Store> & Pick<Store, "request" | "url">, fn
       writable: false,
       setCookies: [],
       revalidate: false,
+      forget: [],
       after: [],
       memo: new Map(),
       started: new WeakMap(),

@@ -243,7 +243,34 @@ async function keep(url: URL, make: () => Promise<Response | null>) {
   return new Response(found.bytes, { headers: found.headers });
 }
 
-export const host: Host = { files, resize, keep };
+const MAX_PAGES = 64 * 1024 * 1024;
+const pages = new Map<string, { bytes: ArrayBuffer; init: ResponseInit }>();
+let pagesSize = 0;
+
+/** Pages revalidate keeps, in this process. The oldest go first. */
+const pageStore: Host["pages"] = {
+  async get(key) {
+    const page = pages.get(key.href);
+    return page && new Response(page.bytes, page.init);
+  },
+  async put(key, response) {
+    await pageStore!.delete(key);
+    const bytes = await response.arrayBuffer();
+    pages.set(key.href, { bytes, init: { status: response.status, headers: response.headers } });
+    pagesSize += bytes.byteLength;
+    for (const [old, { bytes }] of pages) {
+      if (pagesSize <= MAX_PAGES) break;
+      pages.delete(old);
+      pagesSize -= bytes.byteLength;
+    }
+  },
+  async delete(key) {
+    pagesSize -= pages.get(key.href)?.bytes.byteLength ?? 0;
+    return pages.delete(key.href);
+  },
+};
+
+export const host: Host = { files, resize, keep, pages: pageStore };
 
 /** The whole site, on anything that has Node's modules. `paths` are those the code answers, when there's no file. */
 export function serve(app: App, url: string, paths: RegExp[]) {
@@ -255,7 +282,8 @@ export function serve(app: App, url: string, paths: RegExp[]) {
       const isFile =
         reads &&
         (find(pathname) || built.redirects.some(({ from, exact }) => exact && from.test(pathname)));
-      if (isFile || !paths.some((one) => one.test(pathname))) return files(request);
+      if (!(await app.first(pathname)) && (isFile || !paths.some((one) => one.test(pathname))))
+        return files(request);
       // Hosts have it in different places.
       const context = given.find(
         (one) => typeof (one as ExecutionContext | null)?.waitUntil === "function",

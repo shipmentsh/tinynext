@@ -53,7 +53,7 @@ export default defineConfig({
         "src/next/*.ts",
         "src/client/{loader,wake,live,call,forms,jsx,ids,react,compat,compat18,preload}.ts",
         "src/client/next/*.ts",
-        "src/server/{app,actions,islands,react,compat,files,node,workers}.ts",
+        "src/server/{app,actions,islands,react,compat,files,node,workers,middleware}.ts",
       ],
       platform: "neutral",
       unbundle: true,

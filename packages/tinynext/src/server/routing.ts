@@ -1,7 +1,8 @@
 import type { FunctionComponent } from "preact";
 import { server } from "virtual:tinynext/env";
 
-import type { ImageModule, Links, MetadataModule } from "./metadata.js";
+import { ID } from "./metadata.js";
+import type { ImageEntry, ImageModule, Links, MetadataModule } from "./metadata.js";
 import { run } from "./store.js";
 import type { Store } from "./store.js";
 
@@ -10,6 +11,7 @@ export type Params = Record<string, string | string[]>;
 export interface Module extends MetadataModule, ImageModule {
   default: FunctionComponent<Record<string, unknown>> & (() => unknown);
   generateStaticParams?: (props: { params: Params }) => Params[] | Promise<Params[]>;
+  generateSitemaps?: () => { id: string | number }[] | Promise<{ id: string | number }[]>;
   [method: string]: unknown;
 }
 
@@ -28,6 +30,10 @@ export interface Route {
   /** The files whose styles and client components the page may have. */
   files: string[];
   error?: { load: Load; layouts: number };
+  /** Its parallel routes, each passed to the layout at `layout`. */
+  slots?: { name: string; layout: number; file: string; load: Load; layouts: Load[] }[];
+  /** Its revalidate, in seconds, which keeps what it makes. */
+  keep?: number;
   /** Icon links, and the images of its social cards. */
   links: Links;
   /** Whether built files share its paths, so they're looked for first. */
@@ -70,11 +76,42 @@ export function find(routes: Route[], path: string): [Route, Params] | null {
   return null;
 }
 
-/** What generateStaticParams says, in its layouts first. null when that leaves a param out. */
+/** What generateStaticParams says, in its layouts first, and the files a module lists. null when that leaves a param out. */
 export async function staticParams(routes: Route[], route: Route): Promise<Params[] | null> {
-  const modules = await Promise.all([...route.layouts, route.load].map((load) => load()));
+  if (!route.keys.some(({ name }) => name === ID)) return listed(routes, route);
+  const keys = route.keys.filter(({ name }) => name !== ID);
+  // Its page's params, as for icon.png beside it.
+  const all = keys.length
+    ? await listed(routes, { ...route, keys, path: route.path.replace(`/[${ID}]`, "") })
+    : [{}];
+  if (!all) return null;
+  return run({ request: null, url: new URL("http://localhost") }, async () =>
+    (
+      await Promise.all(
+        all.map(async (params) =>
+          (await entries(route, params)).map(({ id }) => ({ ...params, [ID]: String(id) })),
+        ),
+      )
+    ).flat(),
+  );
+}
+
+/** What generateImageMetadata or generateSitemaps lists. */
+export async function entries(route: Route, params: Params): Promise<ImageEntry[]> {
+  const module = await route.load();
+  const list = module.generateImageMetadata ?? module.generateSitemaps;
+  if (!list)
+    throw new Error(
+      `${route.file} exports no ${route.kind === "image" ? "generateImageMetadata" : "generateSitemaps"}`,
+    );
+  return list({ params });
+}
+
+async function listed(routes: Route[], route: Route): Promise<Params[] | null> {
+  const loads = [...route.layouts, route.load, ...(route.slots ?? []).map((slot) => slot.load)];
+  const modules = await Promise.all(loads.map((load) => load()));
   // An image is made for the paths its page is.
-  if (route.kind === "image" && !modules.at(-1)!.generateStaticParams) {
+  if (route.kind === "image" && !modules[route.layouts.length]!.generateStaticParams) {
     const at = route.path.replace(/\/[^/]+$/, "") || "/";
     const beside = routes.find(({ kind, path }) => kind === "page" && path === at);
     if (beside) return staticParams(routes, beside);
@@ -92,7 +129,9 @@ export async function staticParams(routes: Route[], route: Route): Promise<Param
       all = next.flat();
     }
     const needed = route.keys.filter(({ optional }) => !optional);
-    return all.every((params) => needed.every(({ name }) => name in params)) ? all : null;
+    // A page and a @folder can both list a path.
+    const once = [...new Map(all.map((params) => [fill(route.path, params), params])).values()];
+    return all.every((params) => needed.every(({ name }) => name in params)) ? once : null;
   });
 }
 

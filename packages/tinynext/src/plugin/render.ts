@@ -11,6 +11,8 @@ import type { Site } from "./site.js";
 /** Asks the built server code for pages. */
 export interface Renderer {
   list(): Promise<Listed[]>;
+  /** Where middleware may run: globs for Cloudflare, and RegExps. */
+  middleware(): Promise<{ globs: string[]; sources: string[] } | null>;
   prerender(page: Listed): Promise<Prerendered>;
   close(): Promise<void>;
 }
@@ -27,6 +29,7 @@ export async function inNode(site: Site, builder: ViteBuilder, main: string): Pr
   };
   return {
     list: () => app.list(),
+    middleware: () => app.middleware(),
     prerender: (page) => app.prerender(page),
     close: async () => {},
   };
@@ -125,6 +128,7 @@ export async function inWorkerd(
   };
   return {
     list: () => ask<Listed[]>({}),
+    middleware: () => ask({ middleware: true }),
     prerender: (page) => ask<Prerendered>(page),
     async close() {
       await server.close();

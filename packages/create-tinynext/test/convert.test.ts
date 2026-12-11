@@ -5,6 +5,8 @@ import path from "node:path";
 
 import { afterAll, expect, it } from "vite-plus/test";
 
+import { serverReason } from "../src/convert.ts";
+
 const made = fs.mkdtempSync(path.join(os.tmpdir(), "convert-tinynext-"));
 const packages = path.join(import.meta.dirname, "../node_modules");
 const index = path.join(import.meta.dirname, "../src/index.ts");
@@ -186,7 +188,8 @@ it("carries over next.config and says what it can't", () => {
     "middleware.ts",
   ])
     expect(converted.output).toContain(said);
-  expect(converted.output).toContain("It needs a server: src/app/actions.ts has server actions.");
+  expect(converted.output).toContain("It needs a server: middleware.ts runs before its pages.");
+  expect(converted.output).not.toContain("there's no middleware");
 
   expect(read(dir, "public/_redirects")).toBe("/old /new 308\n/blog/* /posts/:splat 307\n");
   expect(read(dir, "public/_headers")).toBe(
@@ -329,4 +332,243 @@ it("only minds uncommitted changes in the site's own folder", () => {
   fs.writeFileSync(path.join(repo, ".git/info/exclude"), "apps/\n");
   fs.writeFileSync(path.join(repo, "notes.txt"), "");
   expect(convert(dir).status).toBe(0);
+});
+
+it("turns an OpenNext site's Wrangler config and getCloudflareContext into tinynext's", () => {
+  const dir = site("opennext", {
+    ...nextApp,
+    "package.json": {
+      ...nextApp["package.json"],
+      scripts: {
+        ...nextApp["package.json"].scripts,
+        deploy: "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+        "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+      },
+      dependencies: {
+        ...nextApp["package.json"].dependencies,
+        "@opennextjs/cloudflare": "^1.21.0",
+      },
+    },
+    "next.config.ts": `const nextConfig = { reactStrictMode: true };
+export default nextConfig;
+import("@opennextjs/cloudflare").then((m) => m.initOpenNextCloudflareForDev());
+`,
+    "open-next.config.ts": "export default {};\n",
+    ".dev.vars": "NEXTJS_ENV=development\n",
+    "wrangler.jsonc": `{
+  // The Worker
+  "main": ".open-next/worker.js",
+  "name": "notes",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "notes" }],
+  "r2_buckets": [{ "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "cache" }],
+  "kv_namespaces": [{ "binding": "NOTES", "id": "abc" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "db", "database_id": "123" }],
+  "vars": { "GREETING": "hi", "LIMITS": { "max": 3 } },
+  "routes": [{ "pattern": "example.com/*", "zone_name": "example.com" }],
+}
+`,
+    "src/app/api/notes/route.ts": `import { getCloudflareContext } from "@opennextjs/cloudflare";
+
+export async function POST() {
+  const { env } = getCloudflareContext();
+  return new Response(await env.NOTES.get("last"));
+}
+`,
+    "src/app/api/other/route.ts": `import { getCloudflareContext } from "@opennextjs/cloudflare";
+
+export async function GET() {
+  return Response.json((await getCloudflareContext({ async: true })).cf);
+}
+`,
+  });
+  const converted = convert(dir);
+  expect(converted.status, converted.output).toBe(0);
+  expect(converted.output).toContain("for Cloudflare Workers");
+  expect(converted.output).toContain("routes isn't carried over");
+  expect(converted.output).toContain("src/app/api/other/route.ts uses getCloudflareContext()");
+
+  for (const file of ["wrangler.jsonc", "open-next.config.ts", ".dev.vars", "next.config.ts"])
+    expect(has(dir, file)).toBe(false);
+  expect(read(dir, "cloudflare.config.ts"))
+    .toBe(`import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "notes",
+    compatibilityDate: "2026-12-09",
+    compatibilityFlags: ["nodejs_compat"],
+    observability: { enabled: true },
+    env: {
+      NOTES: bindings.kv({ id: "abc" }),
+      DB: bindings.d1({ id: "123", name: "db" }),
+      GREETING: bindings.text("hi"),
+      LIMITS: bindings.json({ "max": 3 }),
+    },
+  },
+});
+`);
+  expect(read(dir, "src/app/api/notes/route.ts")).toBe(`import { env } from "cloudflare:workers";
+
+export async function POST() {
+  return new Response(await env.NOTES.get("last"));
+}
+`);
+  const { scripts, dependencies } = JSON.parse(read(dir, "package.json"));
+  expect(scripts.deploy).toBe("cf deploy");
+  expect(scripts).not.toHaveProperty(["cf-typegen"]);
+  expect(dependencies).not.toHaveProperty(["@opennextjs/cloudflare"]);
+});
+
+const vinextConfig = `import { defineConfig } from "vite";
+import vinext from "vinext";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { kvDataAdapter } from "@vinext/cloudflare/cache/kv-data-adapter";
+
+export default defineConfig({
+  plugins: [vinext({ cache: { data: kvDataAdapter() } }), cloudflare({ viteEnvironment: { name: "rsc" } })],
+});
+`;
+
+const vinextApp = {
+  ...nextApp,
+  "package.json": {
+    ...nextApp["package.json"],
+    scripts: {
+      ...nextApp["package.json"].scripts,
+      "dev:vinext": "vite dev --port 3001",
+      "deploy:vinext": "vinext-cloudflare deploy",
+    },
+    dependencies: {
+      ...nextApp["package.json"].dependencies,
+      vinext: "^1.4.8",
+      "@vinext/cloudflare": "^1.5.1",
+    },
+    devDependencies: {
+      "@vitejs/plugin-rsc": "^0.5.41",
+      "@cloudflare/vite-plugin": "^2.0.0",
+      cf: "^1.1.0",
+    },
+  },
+  "vite.config.ts": vinextConfig,
+  "cloudflare.config.ts": `import { bindings, defineConfig, defineWorker } from "cf/config";
+import { createWorkersCacheConfig } from "@vinext/cloudflare/cache/config";
+
+const cache = await createWorkersCacheConfig();
+
+export default defineConfig({
+  worker: defineWorker({
+    ...cache,
+    name: "notes",
+    entrypoint: "vinext/server/fetch-handler",
+    compatibilityDate: "2026-12-11",
+    assets: {
+      htmlHandling: "none",
+      headers: {
+        "/*": { "x-frame-options": "DENY" },
+      },
+      runWorkerFirst: ["/*", "!/_next/static/*"],
+    },
+    env: {
+      ...cache.env,
+      ASSETS: bindings.assets(),
+      NOTES: bindings.kv({ id: "abc" }),
+      VINEXT_KV_CACHE: bindings.kv(),
+    },
+  }),
+});
+`,
+};
+
+it("takes vinext's plugins, caches and entry out of a vinext site", () => {
+  const dir = site("vinext", vinextApp);
+  const converted = convert(dir);
+  expect(converted.status, converted.output).toBe(0);
+  expect(converted.output).toContain("for Cloudflare Workers");
+  expect(read(dir, "vite.config.ts")).toContain("plugins: [tinynext({ workers: true })]");
+  expect(read(dir, "cloudflare.config.ts"))
+    .toBe(`import { bindings, defineConfig, defineWorker } from "cf/config";
+
+export default defineConfig({
+  worker: defineWorker({
+    name: "notes",
+    compatibilityDate: "2026-12-11",
+    env: {
+      NOTES: bindings.kv({ id: "abc" }),
+    },
+  }),
+});
+`);
+  const { scripts, dependencies, devDependencies } = JSON.parse(read(dir, "package.json"));
+  expect(Object.keys(scripts)).not.toContain("dev:vinext");
+  expect(scripts.deploy).toBe("cf deploy");
+  expect(Object.keys(dependencies).sort()).toEqual(["date-fns", "preact", "tinynext"]);
+  expect(devDependencies).not.toHaveProperty(["@vitejs/plugin-rsc"]);
+});
+
+it("leaves a vinext site whose Vite config has plugins of its own", () => {
+  const dir = site("vinext-own", {
+    ...vinextApp,
+    "vite.config.ts": vinextConfig.replace(
+      'import vinext from "vinext";',
+      'import vinext from "vinext";\nimport svgr from "vite-plugin-svgr";',
+    ),
+  });
+  const converted = convert(dir);
+  expect(converted.status).toBe(1);
+  expect(converted.output).toContain("has plugins besides vinext's");
+  expect(read(dir, "vite.config.ts")).toContain("vite-plugin-svgr");
+});
+
+it("keeps a vinext site's own Worker and exports, without vinext's", () => {
+  const dir = site("vinext-worker", {
+    ...vinextApp,
+    "cloudflare.config.ts": `import { bindings, defineConfig, defineWorker } from "cf/config";
+import { createWorkersCacheConfig as cacheConfig } from "@vinext/cloudflare/cache/config";
+import own from "./worker/exports";
+
+const workersCache = await cacheConfig();
+
+export default defineConfig({
+  worker: defineWorker({
+    ...workersCache,
+    name: "notes",
+    entrypoint: "./worker/index.ts",
+    env: {
+      ...workersCache.env,
+      NOTES: bindings.kv({ id: "abc" }),
+    },
+    exports: { ...own, ...workersCache.exports },
+  }),
+});
+`,
+    "worker/index.ts": `import handler from "vinext/server/fetch-handler";
+
+export default {
+  fetch(request: Request, env: unknown, ctx: ExecutionContext) {
+    if (new URL(request.url).pathname === "/ping") return new Response("pong");
+    return handler.fetch(request, env, ctx);
+  },
+};
+`,
+  });
+  const converted = convert(dir);
+  expect(converted.status, converted.output).toBe(0);
+  expect(converted.output).toContain("worker/index.ts answers first only on the paths");
+  const config = read(dir, "cloudflare.config.ts");
+  expect(config).not.toMatch(/workersCache|vinext/);
+  expect(config).toContain('entrypoint: "./worker/index.ts"');
+  expect(config).toContain("exports: { ...own },");
+  expect(config).toContain('import own from "./worker/exports";');
+  expect(read(dir, "worker/index.ts")).toContain('import handler from "tinynext/worker";');
+});
+
+it("finds what needs a server: revalidate too", () => {
+  const dir = site("revalidates", {
+    "app/page.tsx":
+      "export const revalidate = 60;\nexport default function Page() { return <p />; }\n",
+  });
+  expect(serverReason(dir)).toBe("app/page.tsx revalidates");
 });

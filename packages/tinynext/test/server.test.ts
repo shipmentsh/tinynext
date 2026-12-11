@@ -6,7 +6,7 @@ import { escapeHtml, toJson } from "../src/document.ts";
 import { revalidatePath } from "../src/next/cache.ts";
 import { head } from "../src/server/metadata.ts";
 import { Cookies, parseCookies } from "../src/server/request.ts";
-import { run } from "../src/server/store.ts";
+import { run, store } from "../src/server/store.ts";
 
 test("cookies", () => {
   expect([...parseCookies("a=1; b=x%20y;c=%zz; =no; d")]).toEqual([
@@ -96,7 +96,7 @@ test("a title's template is for the folders below", async () => {
   expect(await at(0)).toContain("<title>$&amp; $$</title>");
 });
 
-test("revalidatePath only names the page that called the action", () => {
+test("revalidatePath loads the page that called the action again when it names it", () => {
   const from = (page: string, fn: () => void) =>
     run(
       {
@@ -105,7 +105,10 @@ test("revalidatePath only names the page that called the action", () => {
         }),
         url: new URL("https://site.test/_actions/a/b"),
       },
-      fn,
+      () => {
+        fn();
+        return store();
+      },
     );
   for (const [page, path, type] of [
     ["/contact", "/contact"],
@@ -116,13 +119,16 @@ test("revalidatePath only names the page that called the action", () => {
     ["/docs/a/b", "/docs", "layout"],
     ["/anything", "/", "layout"],
   ] as const)
-    from(page, () => revalidatePath(path, type));
+    expect(from(page, () => revalidatePath(path, type)).revalidate).toBe(true);
   for (const [page, path] of [
     ["/contact", "/about"],
     ["/docs/a", "/docs"],
     ["/blog", "/blog/[slug]"],
   ] as const)
-    expect(() => from(page, () => revalidatePath(path))).toThrow("names another page");
+    expect(from(page, () => revalidatePath(path)).revalidate).toBe(false);
+  const named = from("/contact", () => revalidatePath("/about"));
+  expect(named.forget.map(String)).toEqual(["https://site.test/about"]);
+  expect(from("/blog", () => revalidatePath("/blog/[slug]")).forget).toEqual([]);
   expect(() =>
     run({ request: null, url: new URL("https://site.test/") }, () => revalidatePath("/")),
   ).toThrow("only works in a server action");

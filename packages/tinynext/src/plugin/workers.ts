@@ -181,6 +181,7 @@ function afterWorkers(
         const worker = workers.default!;
         const { manifest, ...config } = worker.config;
         if (!keepsImages) delete (config.env as Config | undefined)?.IMAGES;
+        const first = workerFirst(config.assets as Config, made.workerPaths);
         await output.writeWorkerConfig({
           root: site.root,
           config: {
@@ -189,9 +190,9 @@ function afterWorkers(
               ...(config.assets as object),
               htmlHandling: "drop-trailing-slash",
               notFoundHandling: made.hasNotFound ? "404-page" : "none",
-              ...(worker.bundleDir && {
-                runWorkerFirst: workerFirst(config.assets as Config, made.workerPaths),
-              }),
+              // Cloudflare refuses an empty list.
+              ...(worker.bundleDir &&
+                (!Array.isArray(first) || first.length) && { runWorkerFirst: first }),
             },
           },
           manifest,

@@ -114,11 +114,19 @@ export function requestCookies(header: string | null) {
   });
 }
 
+/** The URL of a NextRequest, which middleware copies to change. */
+export class NextURL extends URL {
+  clone() {
+    return new NextURL(this);
+  }
+}
+
 export class NextRequest extends Request {
   #cookies: Cookies | undefined;
+  #url: NextURL | undefined;
 
   get nextUrl() {
-    return new URL(this.url);
+    return (this.#url ??= new NextURL(this.url));
   }
 
   get cookies() {

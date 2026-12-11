@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { normalizePath } from "vite";
 
-import type { ImageFile, Links } from "../server/metadata.js";
+import { ID, type ImageFile, type Links } from "../server/metadata.js";
 
 export interface RouteFile {
   kind: "page" | "route" | "metadata" | "image";
@@ -16,6 +16,17 @@ export interface RouteFile {
   layouts: string[];
   error?: { file: string; layouts: number };
   links: Links;
+  /** Its parallel routes: what each @folder has for its path, passed to the layout at `layout`. */
+  slots?: SlotFile[];
+}
+
+export interface SlotFile {
+  name: string;
+  layout: number;
+  /** Its page, or default.tsx. */
+  file: string;
+  /** Layouts in the @folder. */
+  layouts: string[];
 }
 
 /** A file in app/ that's served as it is, such as an icon. */
@@ -29,14 +40,17 @@ export interface Routes {
   notFound: RouteFile | null;
   /** The file every page's script starts with. */
   instrumentation: string | null;
+  /** middleware.ts or proxy.ts. */
+  middleware: string | null;
   statics: StaticFile[];
 }
 
 /** A route's own file, and those around it. */
-export const filesOf = ({ layouts, file, error }: RouteFile) => [
+export const filesOf = ({ layouts, file, error, slots = [] }: RouteFile) => [
   ...layouts,
   file,
   ...(error ? [error.file] : []),
+  ...slots.flatMap((slot) => [...slot.layouts, slot.file]),
 ];
 
 const CODE = ["tsx", "ts", "jsx", "js"];
@@ -54,16 +68,29 @@ const METADATA: Record<string, string> = {
   robots: "robots.txt",
   manifest: "manifest.webmanifest",
 };
-const UNSUPPORTED = ["default", "global-error", "global-not-found", "forbidden", "unauthorized"];
+const UNSUPPORTED = ["global-error", "forbidden", "unauthorized"];
 /** Beside app/, or in the root. */
-const UNSUPPORTED_ROOT = ["middleware", "proxy", "next.config", "instrumentation"];
+const UNSUPPORTED_ROOT = ["next.config", "instrumentation"];
 
 export const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 interface Segment {
   text: string;
   key?: { name: string; rest: boolean; optional: boolean };
+  /** What the path has after the param, such as ".png". */
+  suffix?: string;
 }
+
+/** One of the files a function lists, like icon/[id].png. */
+const listed = (type: string): Segment => ({
+  text: `[${ID}].${type}`,
+  key: { name: ID, rest: false, optional: false },
+  suffix: `.${type}`,
+});
+
+/** Whether a file exports a name. */
+const exportsName = (file: string, name: string) =>
+  new RegExp(`\\bexport\\b[^;]*?\\b${name}\\b`).test(fs.readFileSync(file, "utf8"));
 
 function parseSegment(text: string, where: string): Segment {
   // Next.js has it for a folder that starts with "_".
@@ -80,8 +107,9 @@ function parseSegment(text: string, where: string): Segment {
 }
 
 function toPattern(segments: Segment[]) {
-  const parts = segments.map(({ text, key }) => {
+  const parts = segments.map(({ text, key, suffix }) => {
     if (!key) return "/" + escape(encodeURI(text));
+    if (suffix) return "/([^/]+)" + escape(suffix);
     if (key.optional) return "(?:/(.+))?";
     return key.rest ? "/(.+)" : "/([^/]+)";
   });
@@ -125,6 +153,31 @@ export function findRootFile(root: string, name: string) {
   return found ? normalizePath(path.relative(root, found)) : null;
 }
 
+/** A path with its params' names left out, so /[id] and /[slug] are the same. */
+const shapeOf = (at: string) =>
+  at
+    .split("/")
+    .filter(Boolean)
+    .map((part) =>
+      part.startsWith("[[...")
+        ? "[[...]]"
+        : part.startsWith("[...")
+          ? "[...]"
+          : part.startsWith("[")
+            ? "[]"
+            : part,
+    )
+    .join("/");
+
+/** The default.tsx of the deepest folder the path is in. */
+function deepest(defaults: Map<string, { file: string; layouts: string[] }>, shape: string) {
+  const parts = shape ? shape.split("/") : [];
+  for (let i = parts.length; i >= 0; i--) {
+    const found = defaults.get(parts.slice(0, i).join("/"));
+    if (found) return found;
+  }
+}
+
 /** Reads the app/ folder. */
 export function scanRoutes(root: string): Routes {
   const app = findAppDir(root);
@@ -141,6 +194,8 @@ export function scanRoutes(root: string): Routes {
     links: Links;
     /** Tags of icons, by name. */
     icons: Record<string, string>;
+    /** Icons drawn by code that lists them, by name. */
+    drawn: Record<string, (ImageFile & { rel: string })[]>;
   }
 
   function walk(dir: string, above: Above) {
@@ -153,15 +208,20 @@ export function scanRoutes(root: string): Routes {
     };
     const { segments } = above;
     const base = segments.map(({ text }) => "/" + text).join("");
-    const here = { ...above, links: { ...above.links }, icons: { ...above.icons } };
+    const here = {
+      ...above,
+      links: { ...above.links },
+      icons: { ...above.icons },
+      drawn: { ...above.drawn },
+    };
 
     for (const name of UNSUPPORTED) {
       const file = find(name, CODE);
       if (file) problems.push(`${file} isn't supported.`);
     }
     for (const entry of entries)
-      if (entry.isDirectory() && /^(@|\(\.)/.test(entry.name))
-        problems.push(`${where}/${entry.name}: parallel and intercepting routes aren't supported.`);
+      if (entry.isDirectory() && entry.name.startsWith("(."))
+        problems.push(`${where}/${entry.name}: intercepting routes aren't supported.`);
 
     for (const entry of entries) {
       if (!entry.isSymbolicLink()) continue;
@@ -182,8 +242,9 @@ export function scanRoutes(root: string): Routes {
     const wrap = (name: string) => {
       const file = find(name, CODE);
       if (file) here.layouts = [...here.layouts, file];
+      return file;
     };
-    wrap("layout");
+    const layout = wrap("layout");
     wrap("template");
     const error = find("error", CODE);
     if (error) here.error = { file: error, layouts: here.layouts.length };
@@ -207,8 +268,11 @@ export function scanRoutes(root: string): Routes {
         if (!stem) return [];
         if (name.endsWith("icon") && segments.some(({ key }) => key))
           problems.push(`${where}/${file}: a dynamic folder has no icons of its own.`);
-        routes.push(add("image", `${where}/${file}`, [...segments, { text: `${stem}.png` }]));
-        return [{ url: `${base}/${stem}.png`, file: `${where}/${file}` }];
+        const many = exportsName(path.join(dir, file), "generateImageMetadata");
+        const own = many ? [{ text: stem }, listed("png")] : [{ text: `${stem}.png` }];
+        routes.push(add("image", `${where}/${file}`, [...segments, ...own]));
+        const url = `${base}/${many ? `${stem}/[${ID}]` : stem}.png`;
+        return [{ url, file: `${where}/${file}`, ...(many && { many }) }];
       });
     };
     /** The files with a name, or that and a number. */
@@ -232,9 +296,14 @@ export function scanRoutes(root: string): Routes {
         ({ url, type }) =>
           `<link rel="${rel}" href="${url}"${more}${type ? ` type="${type}"` : ""}>`,
       );
+    const drawn = {
+      icon: [...serve("icon"), ...draw("icon")],
+      apple: [...serve("apple-icon"), ...draw("apple-icon")],
+    };
+    const one = (files: ImageFile[]) => files.filter(({ many }) => !many);
     const own = {
-      icon: link("icon", [...serve("icon"), ...draw("icon")]),
-      apple: link("apple-touch-icon", [...serve("apple-icon"), ...draw("apple-icon")]),
+      icon: link("icon", one(drawn.icon)),
+      apple: link("apple-touch-icon", one(drawn.apple)),
       ...(dir === app && {
         favicon: link("icon", serve("favicon"), ' sizes="32x32"'),
         manifest: link(
@@ -245,9 +314,17 @@ export function scanRoutes(root: string): Routes {
         ),
       }),
     };
-    for (const [name, tags] of Object.entries(own))
-      if (tags.length) here.icons[name] = tags.join("");
+    for (const [name, tags] of Object.entries(own)) {
+      const files = drawn[name as keyof typeof drawn] ?? [];
+      if (!tags.length && !files.length) continue;
+      here.icons[name] = tags.join("");
+      const rel = name === "apple" ? "apple-touch-icon" : "icon";
+      here.drawn[name] = files.filter(({ many }) => many).map((file) => ({ ...file, rel }));
+    }
     here.links.head = Object.values(here.icons).join("");
+    const icons = Object.values(here.drawn).flat();
+    if (icons.length) here.links.icons = icons;
+    else delete here.links.icons;
     const openGraph = [...serve("opengraph-image"), ...draw("opengraph-image")];
     const twitter = [...serve("twitter-image"), ...draw("twitter-image")];
     if (openGraph.length) here.links.openGraph = openGraph;
@@ -262,14 +339,24 @@ export function scanRoutes(root: string): Routes {
     if (page && route) problems.push(`${where}: has both a page and a route file.`);
     if (page && !here.layouts.some((file) => /\/layout\.\w+$/.test(file)))
       problems.push(`${page}: no root layout above it.`);
+    const first = routes.length;
     if (page) routes.push(add("page", page));
     if (route) routes.push(add("route", route));
     for (const [name, output] of Object.entries(METADATA)) {
       const file = find(name, CODE);
-      if (file) routes.push(add("metadata", file, [...segments, { text: output }]));
+      if (!file) continue;
+      const many = name === "sitemap" && exportsName(path.join(root, file), "generateSitemaps");
+      const own = many ? [{ text: name }, listed("xml")] : [{ text: output }];
+      routes.push(add("metadata", file, [...segments, ...own]));
     }
     const missing = find("not-found", CODE);
+    const whole = find("global-not-found", CODE);
     if (missing && dir !== app) problems.push(`${missing}: only app/not-found is supported.`);
+    else if (whole && dir !== app)
+      problems.push(`${whole}: only app/global-not-found is supported.`);
+    // global-not-found is a whole document, without the layouts.
+    else if (whole)
+      notFound = { ...add("page", whole), layouts: [], path: "/404", pattern: "^/404$" };
     else if (missing) notFound = { ...add("page", missing), path: "/404", pattern: "^/404$" };
 
     for (const entry of entries) {
@@ -285,13 +372,99 @@ export function scanRoutes(root: string): Routes {
         problems.push((problem as Error).message);
       }
     }
+    const slots = entries.filter((entry) => entry.isDirectory() && entry.name.startsWith("@"));
+    if (!slots.length) return;
+    if (!layout) return void problems.push(`${where}: a @folder needs a layout.tsx beside it.`);
+    const owner = here.layouts.indexOf(layout);
+    const scanned = slots.map((entry) => ({
+      name: entry.name.slice(1),
+      where: `${where}/${entry.name}`,
+      ...scanSlot(path.join(dir, entry.name)),
+    }));
+    const pages = routes.slice(first).filter(({ kind }) => kind === "page");
+    const shapes = new Set(pages.map(({ path: at }) => shapeOf(at.slice(base.length))));
+    // A path only a @folder has: default.tsx beside them is the page.
+    for (const { pages: own } of scanned)
+      for (const one of own) {
+        const shape = shapeOf(one.segments.map(({ text }) => "/" + text).join(""));
+        if (shapes.has(shape)) continue;
+        shapes.add(shape);
+        const fallback = find("default", CODE);
+        if (!fallback) {
+          problems.push(
+            `${one.file}: there's no page at its path, so ${where}/default.tsx is needed.`,
+          );
+          continue;
+        }
+        const made = add("page", fallback, [...segments, ...one.segments]);
+        routes.push(made);
+        pages.push(made);
+      }
+    for (const route of pages) {
+      const shape = shapeOf(route.path.slice(base.length));
+      for (const { name, where: from, pages: own, defaults } of scanned) {
+        const found =
+          own.find(
+            (one) => shapeOf(one.segments.map(({ text }) => "/" + text).join("")) === shape,
+          ) ?? deepest(defaults, shape);
+        if (!found) {
+          problems.push(`${from}: no page for ${route.path} and no default.tsx.`);
+          continue;
+        }
+        route.slots = [...(route.slots ?? []), { name, layout: owner, ...found }];
+      }
+    }
+  }
+
+  /** A @folder's pages and default.tsx files, with the layouts in it. */
+  function scanSlot(
+    dir: string,
+    segments: Segment[] = [],
+    layouts: string[] = [],
+    found = {
+      pages: [] as { segments: Segment[]; file: string; layouts: string[] }[],
+      defaults: new Map<string, { file: string; layouts: string[] }>(),
+    },
+  ) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const where = rel(dir);
+    const find = (name: string, types = CODE) => {
+      const type = types.find((one) =>
+        entries.some((entry) => entry.isFile() && entry.name === `${name}.${one}`),
+      );
+      return type && `${where}/${name}.${type}`;
+    };
+    for (const name of ["layout", "template"]) {
+      const file = find(name);
+      if (file) layouts = [...layouts, file];
+    }
+    const page = find("page", [...CODE, "mdx"]);
+    if (page) found.pages.push({ segments, file: page, layouts });
+    const fallback = find("default");
+    if (fallback)
+      found.defaults.set(shapeOf(segments.map(({ text }) => "/" + text).join("")), {
+        file: fallback,
+        layouts,
+      });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || /^[_.@]|^\(\./.test(entry.name)) continue;
+      const group = /^\(.+\)$/.test(entry.name);
+      const at = path.join(dir, entry.name);
+      scanSlot(
+        at,
+        group ? segments : [...segments, parseSegment(entry.name, rel(at))],
+        layouts,
+        found,
+      );
+    }
+    return found;
   }
   for (const name of UNSUPPORTED_ROOT)
     for (const dir of new Set([root, path.dirname(app)]))
       for (const type of [...CODE, "mjs"])
         if (fs.existsSync(path.join(dir, `${name}.${type}`)))
           problems.push(`${rel(path.join(dir, name))}.${type} isn't supported.`);
-  walk(app, { segments: [], layouts: [], links: { head: "" }, icons: {} });
+  walk(app, { segments: [], layouts: [], links: { head: "" }, icons: {}, drawn: {} });
   const seen = new Map<string, string>();
   for (const { file, path: at } of routes) {
     const shape = at.replace(/\[([^\]]+)\]/g, (_, name: string) =>
@@ -301,12 +474,14 @@ export function scanRoutes(root: string): Routes {
     if (other) problems.push(`${file} and ${other} are the same path.`);
     seen.set(shape, file);
   }
+  const [middleware, proxy] = ["middleware", "proxy"].map((name) => findRootFile(root, name));
+  if (middleware && proxy) problems.push(`${middleware} and ${proxy} do the same: keep one.`);
   if (problems.length) throw new Error(["tinynext: can't read app/", ...problems].join("\n  "));
   // A catch-all has the paths of the images in it too.
   const isImage = ({ kind }: RouteFile) => Number(kind === "image");
   routes.sort((a, b) => isImage(b) - isImage(a) || order(a.path, b.path));
   const instrumentation = findRootFile(root, "instrumentation-client");
-  return { routes, notFound, instrumentation, statics };
+  return { routes, notFound, instrumentation, middleware: middleware ?? proxy ?? null, statics };
 }
 
 /** The path as Cloudflare's run_worker_first writes it. An optional catch-all is also its folder. */

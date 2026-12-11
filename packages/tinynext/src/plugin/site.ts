@@ -72,6 +72,10 @@ export class Site {
   lengths = new Map<string, number>();
   /** Route files the server needs, once the pages are rendered. */
   dynamic: Set<string> | null = null;
+  /** Each route's revalidate, where the server keeps what it makes. */
+  kept = new Map<string, number>();
+  /** This build's, which is in the keys of the pages it keeps. */
+  readonly version = crypto.randomBytes(6).toString("hex");
   /** RegExps of the paths the server's code answers, when there's no file. */
   paths: string[] = [];
   /** Scripts and styles of the pages the server renders. */

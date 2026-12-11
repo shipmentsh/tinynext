@@ -118,11 +118,11 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
   const routeOf = new Map(
     [...routes, ...(notFound ? [notFound] : [])].map((route) => [route.file, route]),
   );
-  const { output, modules, built } = await renderServer(site, builder, options);
+  const { output, modules, built, middleware } = await renderServer(site, builder, options);
   const plan = planWorker(site, builder, built, routeOf);
   const scripts = chooseScripts(site, plan, routeOf);
   const chunks = await buildClient(site, builder, plan, scripts);
-  const made = { output, modules, built, plan, scripts, chunks, routeOf };
+  const made = { output, modules, built, plan, scripts, chunks, routeOf, middleware };
   const cssOf = await writeSite(site, builder, made);
   const { pages, onRequest } = plan;
   const { logger } = builder.config;
@@ -167,15 +167,22 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
   );
   for (const { file, path: at, made } of built)
     if (made.kind === "dynamic")
-      logger.info(`  ${at ?? routeOf.get(file)!.path} is rendered on request: ${made.reads}`);
+      logger.info(
+        made.keep
+          ? `  ${at ?? routeOf.get(file)!.path} is made on request and kept for ${made.keep} s`
+          : `  ${at ?? routeOf.get(file)!.path} is rendered on request: ${made.reads}`,
+      );
+    else if (made.kind === "page" && made.keep)
+      logger.warn(`  ${at} has revalidate = ${made.keep}, which needs a server: it's built once.`);
   for (const { path: at, made } of pages)
     if (/<meta property="og:image" content="\/(?!\/)/.test(made.page.head))
       logger.warn(
         `  ${at} has a social image without a domain. Set metadataBase in the root layout.`,
       );
 
+  const asked = withoutRedundant([...paths, ...(middleware?.globs ?? [])]);
   const fits =
-    !site.workers || (paths.length <= MAX_RULES && paths.every((path) => path.length <= MAX_RULE));
+    !site.workers || (asked.length <= MAX_RULES && asked.every((path) => path.length <= MAX_RULE));
   if (!fits)
     logger.info(
       "  The Worker answers every path but those of files, since Cloudflare can't take a rule for each of its own.",
@@ -184,9 +191,12 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
     const { outDir } = builder.environments.ssr!.config.build;
     logger.info(`  Run it with: node ${normalizePath(path.join(outDir, "index.js"))}`);
   }
-  const globs = fits ? paths : ["/*"];
+  const globs = fits ? asked : ["/*"];
+  // Middleware may run for a file too.
+  const runs = (middleware?.sources ?? []).map((source) => new RegExp(source));
+  const files = plan.files.filter((file) => !runs.some((one) => one.test(file)));
   options.done({
-    workerPaths: [...globs, ...exceptions(globs, plan.files, site.assetsDir)],
+    workerPaths: [...globs, ...exceptions(globs, files, site.assetsDir)],
     hasNotFound: !!notFound,
   });
 }
@@ -203,13 +213,15 @@ async function renderServer(site: Site, builder: ViteBuilder, options: Options) 
     ? await inWorkerd(site, builder, main, modules, options.worker(), options.cloudflare)
     : await inNode(site, builder, main);
   let built: Built[];
+  let middleware: Awaited<ReturnType<Renderer["middleware"]>>;
   try {
     built = await renderAll(renderer);
+    middleware = await renderer.middleware();
   } finally {
     await renderer.close();
   }
   checkRendered(site, built);
-  return { output, modules, built };
+  return { output, modules, built, middleware };
 }
 
 type Plan = ReturnType<typeof planWorker>;
@@ -218,10 +230,16 @@ type Plan = ReturnType<typeof planWorker>;
 function planWorker(site: Site, builder: ViteBuilder, built: Built[], routeOf: RouteOf) {
   const pages = built.filter(isPage);
   if (!site.uses.has("useParams")) for (const { made } of pages) delete made.page.params;
-  const live = new Set(pages.filter(({ made }) => made.page.live.length).map(({ file }) => file));
+  const live = new Set([
+    ...pages.filter(({ made }) => made.page.live.length).map(({ file }) => file),
+    ...built.filter(({ made }) => made.kind === "dynamic" && made.live).map(({ file }) => file),
+  ]);
   const onRequest = new Set(
     built.filter(({ made }) => made.kind === "dynamic").map(({ file }) => file),
   );
+  site.kept.clear();
+  for (const { file, made } of built)
+    if (made.kind === "dynamic" && made.keep) site.kept.set(file, made.keep);
   const dynamic = new Set([...live, ...onRequest]);
   site.dynamic = dynamic;
   const files = [
@@ -354,9 +372,13 @@ async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
     const tags = tagsFor(file, key);
     const part =
       key && live.has(file) ? chunks.find((chunk) => chunk.name === `part-${key}`) : undefined;
+    // A page that's kept is made as the build makes pages, with live parts fetched.
+    const fetches = built.some(
+      (one) => one.file === file && one.made.kind === "dynamic" && one.made.live,
+    );
     site.tags[file] = {
       head: tags.head,
-      foot: tags.foot,
+      foot: tags.foot + (fetches ? liveTag : ""),
       ...(part && { part: "/" + part.fileName }),
     };
   }

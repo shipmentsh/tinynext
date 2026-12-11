@@ -11,7 +11,7 @@
     },
     "packages/create-tinynext": {
       "name": "create-tinynext",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "bin": {
         "create-tinynext": "dist/index.mjs",
       },
@@ -30,7 +30,7 @@
     },
     "packages/tinynext": {
       "name": "tinynext",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@babel/core": "^7.29.17",
         "@capsizecss/unpack": "^4.0.1",

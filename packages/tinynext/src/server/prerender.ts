@@ -1,3 +1,5 @@
+import { server } from "virtual:tinynext/env";
+
 import type { Rendered } from "../document.js";
 import type { AppOptions } from "./app.js";
 import { draw, METHODS, metadataResponse } from "./handlers.js";
@@ -8,10 +10,12 @@ import { NotFound, ReadsRequest, Redirect, run, runAll, store } from "./store.js
 
 /** What the build asks for one path. */
 export type Prerendered =
-  | { kind: "page"; page: Rendered }
+  /** `keep` is a revalidate that has no server to keep it. */
+  | { kind: "page"; page: Rendered; keep?: number }
   /** Its bytes are the characters of `body`. */
   | { kind: "file"; body: string; headers: Record<string, string> }
-  | { kind: "dynamic"; reads: string }
+  /** `keep` is its revalidate, and `live` whether it has live parts then. */
+  | { kind: "dynamic"; reads: string; keep?: number; live?: boolean }
   | { kind: "redirect"; to: string; status: number }
   | { kind: "notFound" }
   | { kind: "error"; message: string };
@@ -56,12 +60,14 @@ export async function prerender(
         const rendered = await page(route, params, url, isNotFound ? 404 : 200);
         if (!rendered.live.length || store().caught.some((isCaught) => isCaught())) checkReads();
         await runAll(store().after);
-        return { kind: "page", page: rendered };
+        return (
+          kept(rendered.live.length > 0) ?? { kind: "page", page: rendered, keep: store().keep }
+        );
       }
       const module = await route.load();
       configure(module, file);
       if (route.kind === "metadata") {
-        const { body } = await toFile(await metadataResponse(route));
+        const { body } = await toFile(await metadataResponse(route, params));
         checkReads();
         return { kind: "file", body, headers: {} };
       }
@@ -72,6 +78,9 @@ export async function prerender(
         return type === "image/png" ? { ...file, headers: {} } : file;
       }
       const other = METHODS.filter((name) => name !== "GET" && module[name]);
+      // revalidate keeps what GET answers, whatever other methods it has.
+      const keeps = module.GET ? kept() : undefined;
+      if (keeps) return keeps;
       if (other.length) return { kind: "dynamic", reads: other.join(", ") };
       if (typeof module.GET !== "function") throw new Error(`${file} exports no GET`);
       const response = (await module.GET(buildRequest(url), {
@@ -93,6 +102,12 @@ export async function prerender(
       message: error instanceof Error ? (error.stack ?? error.message) : String(error),
     };
   }
+}
+
+/** With a server, a page that revalidates is made there, and kept. */
+function kept(live?: boolean): Prerendered | undefined {
+  const { keep } = store();
+  if (server && keep) return { kind: "dynamic", reads: `revalidate = ${keep}`, keep, live };
 }
 
 async function toFile(response: Response) {

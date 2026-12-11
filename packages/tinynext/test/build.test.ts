@@ -107,9 +107,17 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
     'actions.ts: "use server" needs a server',
   ],
   [
-    "revalidate",
-    { "app/page.tsx": `export const revalidate = 60;\n${page("<p />")}` },
-    "app/page.tsx: revalidate isn't supported",
+    "middleware without a server",
+    {
+      "middleware.ts": `export function middleware() {}`,
+      "app/page.tsx": page("<p />"),
+    },
+    "middleware.ts needs a server",
+  ],
+  [
+    "revalidate that isn't a number",
+    { "app/page.tsx": `export const revalidate = "60";\n${page("<p />")}` },
+    `app/page.tsx: revalidate = "60" isn't supported`,
   ],
   [
     "a javascript: redirect",
@@ -694,6 +702,35 @@ export default () => (
   expect(assets.runWorkerFirst).toEqual(["/api/*", "/_live"]);
 });
 
+test("a Worker of the site's own on a site of static pages has no empty rule list", async () => {
+  const site = await build(
+    {
+      "entry.ts": `import site from "tinynext/worker";
+export default { fetch: (request, env, ctx) => site.fetch(request, env, ctx) };`,
+      "app/page.tsx": page("<p>hello</p>"),
+    },
+    { workers: true },
+    {},
+    [
+      {
+        name: "its-worker",
+        api: {
+          tinynext: {
+            workers: {
+              config: ({ worker, ...config }: { worker: object }) => ({
+                ...config,
+                worker: { ...worker, entrypoint: "./entry.ts" },
+              }),
+            },
+          },
+        },
+      },
+    ],
+  );
+  const { assets } = JSON.parse(site.config()) as { assets: object };
+  expect(assets).not.toHaveProperty("runWorkerFirst");
+});
+
 test("more on request than Cloudflare takes rules for", async () => {
   const site = await build(
     {
@@ -916,4 +953,101 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
   };
   expect(rules.prefetch[0]!.where.and).toContainEqual({ not: { href_matches: "/account" } });
   expect(rules.prerender[0]!.eagerness).toBe("conservative");
+});
+
+test("revalidate without a server builds the page once", async () => {
+  const site = await build({
+    "app/page.tsx": `export const revalidate = 60;\n${page("<p>made</p>")}`,
+  });
+  expect(site.read("index.html")).toContain("<p>made</p>");
+});
+
+test("parallel routes fill their layout's slots, with default.tsx where they have no page", async () => {
+  const site = await build({
+    "app/layout.tsx": `export default ({ children }) => <html><body>{children}</body></html>;`,
+    "app/page.tsx": page("<p>home</p>"),
+    "app/shop/layout.tsx": `export default ({ children, team, stats }) => <main>{children}<aside>{team}</aside><nav>{stats}</nav></main>;`,
+    "app/shop/page.tsx": page("<p>shop</p>"),
+    "app/shop/[id]/page.tsx": `export const generateStaticParams = () => [{ id: "a" }];
+export default async ({ params }) => <p>item {(await params).id}</p>;`,
+    "app/shop/@team/page.tsx": page("<b>team</b>"),
+    "app/shop/@team/[id]/page.tsx": `export default async ({ params }) => <b>team of {(await params).id}</b>;`,
+    "app/shop/@team/default.tsx": page("<b>no team</b>"),
+    "app/shop/@stats/layout.tsx": `export default ({ children }) => <i>{children}</i>;`,
+    "app/shop/@stats/default.tsx": page("<s>no stats</s>"),
+    "app/shop/@stats/settings/page.tsx": page("<s>settings stats</s>"),
+    "app/shop/default.tsx": page("<p>shop default</p>"),
+  });
+  expect(site.read("shop.html")).toContain(
+    "<main><p>shop</p><aside><b>team</b></aside><nav><i><s>no stats</s></i></nav></main>",
+  );
+  expect(site.read("shop/a.html")).toContain(
+    "<main><p>item a</p><aside><b>team of a</b></aside><nav><i><s>no stats</s></i></nav></main>",
+  );
+  // Only @stats has /shop/settings: default.tsx beside the folders is the page.
+  expect(site.read("shop/settings.html")).toContain("<p>shop default</p>");
+  expect(site.read("shop/settings.html")).toContain(
+    "<aside><b>no team</b></aside><nav><i><s>settings stats</s></i></nav>",
+  );
+});
+
+test("a parallel route without a page or default.tsx stops the build", async () => {
+  await expect(
+    build({
+      "app/layout.tsx": `export default ({ children }) => <html><body>{children}</body></html>;`,
+      "app/page.tsx": page("<p />"),
+      "app/about/page.tsx": page("<p />"),
+      "app/@side/page.tsx": page("<p />"),
+    }),
+  ).rejects.toThrow("app/@side: no page for /about and no default.tsx.");
+});
+
+const DRAW = `import { ImageResponse } from "next/og";`;
+test("generateImageMetadata and generateSitemaps make a file for each they list", async () => {
+  const site = await build({
+    "app/layout.tsx": `export default ({ children }) => <html><head /><body>{children}</body></html>;`,
+    "app/page.tsx": page("<p />"),
+    "app/icon.tsx": `${DRAW}
+export const generateImageMetadata = () => [
+  { id: "small", size: { width: 16, height: 16 } },
+  { id: "big", size: { width: 64, height: 64 } },
+];
+export default async ({ id }) => new ImageResponse(<div>{await id}</div>, { width: 16, height: 16 });`,
+    "app/shop/[slug]/page.tsx": `export const generateStaticParams = () => [{ slug: "a" }];
+export default () => <p />;`,
+    "app/shop/[slug]/opengraph-image.tsx": `${DRAW}
+export const generateImageMetadata = ({ params }) => [{ id: 1, alt: "One of " + params.slug }, { id: 2 }];
+export default async ({ params, id }) => new ImageResponse(<div>{(await params).slug}{await id}</div>, { width: 20, height: 20 });`,
+    "app/sitemap.ts": `export const generateSitemaps = () => [{ id: 0 }, { id: 1 }];
+export default async ({ id }) => [{ url: "https://a.com/" + (await id) }];`,
+  });
+  expect(site.has("icon/small.png") && site.has("icon/big.png")).toBe(true);
+  expect(site.has("shop/a/opengraph-image/1.png") && site.has("shop/a/opengraph-image/2.png")).toBe(
+    true,
+  );
+  expect(site.read("sitemap/1.xml")).toContain("<loc>https://a.com/1</loc>");
+  expect(site.has("sitemap.xml")).toBe(false);
+  const head = site.read("shop/a.html").split("</head>")[0]!;
+  expect(head).toContain('<link rel="icon" href="/icon/small.png" sizes="16x16" type="image/png">');
+  expect(head).toContain('<link rel="icon" href="/icon/big.png" sizes="64x64" type="image/png">');
+  expect(head).toContain('<meta property="og:image" content="/shop/a/opengraph-image/1.png">');
+  expect(head).toContain('content="One of a"');
+  expect(head).toContain("/shop/a/opengraph-image/2.png");
+});
+
+test("global-not-found is the 404 page, without the layouts", async () => {
+  const site = await build({
+    "app/(a)/layout.tsx": `export default ({ children }) => <html><body>a{children}</body></html>;`,
+    "app/(a)/page.tsx": page("<p />"),
+    "app/global-not-found.tsx": page("<html><body>gone</body></html>"),
+  });
+  expect(site.read("404.html")).toContain("<body>gone</body>");
+});
+
+test("a route.ts that revalidates without a server is built once", async () => {
+  const site = await build({
+    "app/page.tsx": page("<p />"),
+    "app/data.json/route.ts": `export const revalidate = 60;\nexport const GET = () => Response.json({ a: 1 });`,
+  });
+  expect(site.read("data.json")).toBe('{"a":1}');
 });

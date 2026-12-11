@@ -1,5 +1,6 @@
 import { dev } from "virtual:tinynext/env";
 
+import { forget } from "./kept.js";
 import type { Context } from "./routing.js";
 import { sign, verify } from "./sign.js";
 import { NotFound, Redirect, run, store } from "./store.js";
@@ -114,6 +115,7 @@ export async function handleAction(
   if (!signed) return new Response(null, { status: 410 });
   args.unshift(...signed);
 
+  const forgetNamed = () => Promise.all(store().forget.map(forget));
   return run({ request, url, after, writable: true }, async () => {
     const answer = (body: object, location: string | null) => {
       const headers = new Headers({ "cache-control": "private, no-store" });
@@ -124,10 +126,14 @@ export async function handleAction(
     };
     try {
       const value: unknown = await (action as unknown as Action)(...args);
+      await forgetNamed();
       const reload = store().revalidate || store().setCookies.length > 0;
       return answer({ value, reload }, null);
     } catch (error) {
-      if (error instanceof Redirect) return answer({ to: error.to }, error.to);
+      if (error instanceof Redirect) {
+        await forgetNamed();
+        return answer({ to: error.to }, error.to);
+      }
       if (error instanceof NotFound) return new Response(null, { status: 404 });
       throw error;
     }
