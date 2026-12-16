@@ -1,6 +1,6 @@
 import type { ImageFile, Links } from "../server/metadata.js";
 import { imageConfig } from "./images.js";
-import { filesOf, findRootFile, globToRegExp, toGlobs } from "./routes.js";
+import { filesOf, findRootFile, globToRegExp, importOf, toGlobs } from "./routes.js";
 import type { RouteFile } from "./routes.js";
 import { runtime } from "./site.js";
 import type { Island, Site } from "./site.js";
@@ -30,7 +30,7 @@ const text = JSON.stringify;
 /** Loads `virtual:tinynext/*`. Everything the runtime knows about a site reaches it this way. */
 export function loadVirtual(site: Site, id: string, environment: string): string | undefined {
   const [name = "", query = ""] = id.slice(PREFIX.length + 1).split("?");
-  const at = (file: string) => text("/" + file);
+  const at = (file: string) => text(importOf(file));
   /** Whether it's the code that renders every page. */
   const all = site.dev || environment === site.renderer;
   if (name.startsWith("page/"))

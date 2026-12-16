@@ -818,7 +818,7 @@ export default async function Page() { return <p>{(await cookies()).size}</p>; }
     ],
   );
   const { assets } = JSON.parse(site.config()) as { assets: { runWorkerFirst: string[] } };
-  expect(assets.runWorkerFirst).toEqual(["!/api/docs", "/*", "!/assets/*", "!/"]);
+  expect(assets.runWorkerFirst).toEqual(["!/api/docs", "/*", "!/assets/*", "!/", "!/404"]);
 });
 
 test("a package's server code for tinynext", async () => {
@@ -1098,6 +1098,25 @@ test("global-not-found is the 404 page, without the layouts", async () => {
     "app/global-not-found.tsx": page("<html><body>gone</body></html>"),
   });
   expect(site.read("404.html")).toContain("<body>gone</body>");
+});
+
+test("without not-found, the 404 page is Next.js's", async () => {
+  const site = await build({ "app/page.tsx": page("<p />") });
+  expect(site.read("404.html")).toContain('<html lang="en">');
+  expect(site.read("404.html")).toContain("<h2>This page could not be found.</h2>");
+  const bare = `export default ({ children }) => <html><body>{children}</body></html>;`;
+  const grouped = await build({ "app/(a)/layout.tsx": bare, "app/(a)/page.tsx": page("<p />") });
+  expect(grouped.read("404.html")).toContain("<h2>This page could not be found.</h2>");
+});
+
+test("a 404.html or /404 page of the site's own stays the 404 page", async () => {
+  const kept = await build({ "app/page.tsx": page("<p />"), "public/404.html": "<p>mine</p>" });
+  expect(kept.read("404.html")).toBe("<p>mine</p>");
+  const routed = await build({
+    "app/page.tsx": page("<p />"),
+    "app/404/page.tsx": page("<p>mine</p>"),
+  });
+  expect(routed.read("404.html")).toContain("<p>mine</p>");
 });
 
 test("a route.ts that revalidates without a server is built once", async () => {

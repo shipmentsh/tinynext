@@ -53,6 +53,9 @@ export const filesOf = ({ layouts, file, error, slots = [] }: RouteFile) => [
   ...slots.flatMap((slot) => [...slot.layouts, slot.file]),
 ];
 
+/** What imports a route's file: from the site's root, or as it is when it's tinynext's own. */
+export const importOf = (file: string) => (path.isAbsolute(file) ? file : "/" + file);
+
 const CODE = ["tsx", "ts", "jsx", "js"];
 const ROUTE = /^(layout|template|page|route|not-found|error|loading)\.([jt]sx?|mdx)$/;
 const IMAGES = ["ico", "svg", "png", "jpg", "jpeg", "gif"];
@@ -178,13 +181,14 @@ function deepest(defaults: Map<string, { file: string; layouts: string[] }>, sha
   }
 }
 
-/** Reads the app/ folder. */
-export function scanRoutes(root: string): Routes {
+/** Reads the app/ folder. `builtIn` is Next.js's own 404 page, for a site without one. */
+export function scanRoutes(root: string, builtIn?: { page: string; document: string }): Routes {
   const app = findAppDir(root);
   const routes: RouteFile[] = [];
   const statics: StaticFile[] = [];
   const problems: string[] = [];
-  let notFound: RouteFile | null = null;
+  // Set in walk(), so not narrowed to null here.
+  let notFound = null as RouteFile | null;
   const rel = (file: string) => normalizePath(path.relative(root, file));
 
   interface Above {
@@ -337,8 +341,8 @@ export function scanRoutes(root: string): Routes {
     const page = find("page", [...CODE, "mdx"]);
     const route = find("route", CODE);
     if (page && route) problems.push(`${where}: has both a page and a route file.`);
-    if (page && !here.layouts.some((file) => /\/layout\.\w+$/.test(file)))
-      problems.push(`${page}: no root layout above it.`);
+    const rooted = here.layouts.some((file) => /\/layout\.\w+$/.test(file));
+    if (page && !rooted) problems.push(`${page}: no root layout above it.`);
     const first = routes.length;
     if (page) routes.push(add("page", page));
     if (route) routes.push(add("route", route));
@@ -349,8 +353,13 @@ export function scanRoutes(root: string): Routes {
       const own = many ? [{ text: name }, listed("xml")] : [{ text: output }];
       routes.push(add("metadata", file, [...segments, ...own]));
     }
-    const missing = find("not-found", CODE);
-    const whole = find("global-not-found", CODE);
+    let missing = find("not-found", CODE);
+    let whole = find("global-not-found", CODE);
+    // Next.js's own, in a document of its own when app/ has no root layout.
+    if (dir === app && builtIn && !missing && !whole) {
+      if (rooted) missing = builtIn.page;
+      else whole = builtIn.document;
+    }
     if (missing && dir !== app) problems.push(`${missing}: only app/not-found is supported.`);
     else if (whole && dir !== app)
       problems.push(`${whole}: only app/global-not-found is supported.`);
@@ -465,6 +474,9 @@ export function scanRoutes(root: string): Routes {
         if (fs.existsSync(path.join(dir, `${name}.${type}`)))
           problems.push(`${rel(path.join(dir, name))}.${type} isn't supported.`);
   walk(app, { segments: [], layouts: [], links: { head: "" }, icons: {}, drawn: {} });
+  // A page at /404 stays the 404 page.
+  const ours = notFound && Object.values(builtIn ?? {}).includes(notFound.file);
+  if (ours && routes.some(({ path }) => path === "/404")) notFound = null;
   const seen = new Map<string, string>();
   for (const { file, path: at } of routes) {
     const shape = at.replace(/\[([^\]]+)\]/g, (_, name: string) =>

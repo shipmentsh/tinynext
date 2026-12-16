@@ -232,7 +232,7 @@ Not supported: intercepting routes, `next.config`, `instrumentation`, `global-er
 
 A `[param]` folder with `generateStaticParams` has the pages it lists, and the rest are 404.
 
-A parallel route, an `@folder`, is passed to the layout beside it by its name. Each link loads a whole page, so a slot without a page for the path shows its `default.tsx`, as Next.js does when the page is reloaded. A path only an `@folder` has uses the `default.tsx` beside the folders as its page. `global-not-found` is the 404 page for every path, without the layouts, so it has its own `<html>` and `<body>`. Redirects are `redirect()` in a page, or a `public/_redirects` file.
+A parallel route, an `@folder`, is passed to the layout beside it by its name. Each link loads a whole page, so a slot without a page for the path shows its `default.tsx`, as Next.js does when the page is reloaded. A path only an `@folder` has uses the `default.tsx` beside the folders as its page. `global-not-found` is the 404 page for every path, without the layouts, so it has its own `<html>` and `<body>`. Without `not-found` or `global-not-found`, the 404 page is Next.js's own, in the root layout, or in a document of its own when `app/` has no root layout. A `public/404.html` or a page at `/404` stays the 404 page. Redirects are `redirect()` in a page, or a `public/_redirects` file.
 
 Navigation is the browser's own: every link loads a page, and the browser fetches links before they're clicked where it can (speculation rules).
 

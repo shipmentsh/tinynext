@@ -14,6 +14,7 @@ import type {
 import type { App } from "../server/app.js";
 import { listener, send, toRequest } from "../server/node.js";
 import type { Handler } from "../server/node.js";
+import { importOf } from "./routes.js";
 import type { Site } from "./site.js";
 
 export const STYLES = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)$/;
@@ -31,7 +32,7 @@ async function findCss(server: ViteDevServer, files: string[]) {
     if (STYLES.test(url)) return void found.add(url);
     for (const next of module.importedModules) visit(next);
   };
-  for (const file of files) visit(await graph.getModuleByUrl("/" + file));
+  for (const file of files) visit(await graph.getModuleByUrl(importOf(file)));
   return [...found];
 }
 

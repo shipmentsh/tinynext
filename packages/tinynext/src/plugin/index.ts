@@ -226,6 +226,7 @@ export default function tinynext(options: Options = {}): PluginOption[] {
     },
     configResolved(resolved) {
       site.root = resolved.root;
+      site.publicDir = resolved.publicDir;
       const { outDir, assetsDir } = resolved.environments.client!.build;
       site.assetsDir = assetsDir;
       // With a server, the files are in a folder of it.

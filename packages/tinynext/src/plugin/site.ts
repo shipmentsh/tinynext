@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +53,8 @@ export type Start = (typeof STARTS)[number];
 /** What the plugins know about the site they build. */
 export class Site {
   root = "";
+  /** Vite's public folder, which can have a 404.html of its own. */
+  publicDir = "";
   dev = false;
   outDir = "dist";
   assetsDir = "assets";
@@ -144,7 +147,13 @@ export class Site {
   /** The app folder's routes: cached and invalidated on file add/remove in dev, once per build. */
   routes(fresh = false) {
     if (fresh) this.#routes = null;
-    return (this.#routes ??= scanRoutes(this.root));
+    return (this.#routes ??= scanRoutes(this.root, this.#builtInNotFound()));
+  }
+
+  /** Next.js's own 404 page, unless public/ has a 404.html. */
+  #builtInNotFound() {
+    if (this.publicDir && fs.existsSync(path.join(this.publicDir, "404.html"))) return undefined;
+    return { page: runtime("server/not-found"), document: runtime("server/global-not-found") };
   }
 
   forgetRoutes() {

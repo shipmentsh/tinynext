@@ -26,7 +26,7 @@ SOFTWARE.
 
 # Licenses of bundled dependencies
 
-The published tinynext package also contains code from these packages, all released under the MIT license, whose text is above. `types/vite.d.ts` is from Vite.
+The published tinynext package also contains code from these packages, all released under the MIT license, whose text is above. `types/vite.d.ts` is from Vite, and the markup and styles of the 404 page in `dist/server/not-found.js` are from Next.js.
 
 ## @vitejs/plugin-rsc
 
@@ -62,3 +62,10 @@ License: MIT
 Repository: https://github.com/vitejs/vite
 
 > Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
+
+## next
+
+License: MIT  
+Repository: https://github.com/vercel/next.js
+
+> Copyright (c) 2025 Vercel, Inc.
