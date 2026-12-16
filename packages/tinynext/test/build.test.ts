@@ -78,7 +78,7 @@ test("client-only in client components", async () => {
   expect(site.scripts()).not.toEqual([]);
 });
 
-test.each<[string, Record<string, string>, string, object?]>([
+test.concurrent.each<[string, Record<string, string>, string, object?]>([
   [
     "a function prop",
     { "counter.tsx": COUNTER, "app/page.tsx": use("label={() => 1}") },
@@ -140,7 +140,7 @@ export default function Page() { redirect("java\\nscript:alert(1)"); }`,
 }`,
     },
     "app/page.tsx: a server action uses id from the function around it",
-    { workers: true },
+    { server: true },
   ],
   [
     "an error in a page",
@@ -590,23 +590,25 @@ test("a client component with a library is fetched on its own", async () => {
     ).replace("{label}", "{big()}"),
     "box.tsx": COUNTER.replace("Counter", "Box"),
   };
-  const alone = await build({ ...library, "app/page.tsx": use('label="a"') });
-  expect(scriptOf(alone)).toMatch(/import\(.\.\/counter-/);
-  const inside = await build({
-    ...library,
-    "app/page.tsx": page(
-      "<Box><Counter /></Box>",
-      'import { Counter } from "../counter";\nimport { Box } from "../box";',
-    ),
-  });
-  expect(scriptOf(inside)).toMatch(/import\(.\.\/counter-/);
-  const onRequest = await build(
-    {
+  const [alone, inside, onRequest] = await Promise.all([
+    build({ ...library, "app/page.tsx": use('label="a"') }),
+    build({
       ...library,
-      "app/page.tsx": `export const dynamic = "force-dynamic";\n${use('label="a"')}`,
-    },
-    { workers: true },
-  );
+      "app/page.tsx": page(
+        "<Box><Counter /></Box>",
+        'import { Counter } from "../counter";\nimport { Box } from "../box";',
+      ),
+    }),
+    build(
+      {
+        ...library,
+        "app/page.tsx": `export const dynamic = "force-dynamic";\n${use('label="a"')}`,
+      },
+      { server: true },
+    ),
+  ]);
+  expect(scriptOf(alone)).toMatch(/import\(.\.\/counter-/);
+  expect(scriptOf(inside)).toMatch(/import\(.\.\/counter-/);
   expect(onRequest.scripts().some((name) => name.startsWith("counter-"))).toBe(true);
 });
 
@@ -619,11 +621,13 @@ export default async function Page({ searchParams }) {
   return <p id="read">{all.size} {String(agent.get("user-agent"))} {Object.keys(search).length}</p>;
 }`,
   });
-  const site = await build(reads("force-static"));
+  const [site] = await Promise.all([
+    build(reads("force-static")),
+    expect(build(reads("error"), { server: true })).rejects.toThrow(
+      'can\'t be read with dynamic = "error"',
+    ),
+  ]);
   expect(site.read("index.html")).toContain('<p id="read">0 null 0</p>');
-  await expect(build(reads("error"), { workers: true })).rejects.toThrow(
-    'can\'t be read with dynamic = "error"',
-  );
 });
 
 test("a page that caught what it read isn't built", async () => {
@@ -634,7 +638,7 @@ export default async function Page() { try { await cookies(); } catch {} return 
       "app/forced/page.tsx": `export const dynamic = "force-dynamic";\n${page("<p />")}`,
       "app/about/page.tsx": page("<p />"),
     },
-    { workers: true },
+    { server: true },
   );
   expect(site.has("index.html")).toBe(false);
   expect(site.has("forced.html")).toBe(false);
@@ -642,35 +646,41 @@ export default async function Page() { try { await cookies(); } catch {} return 
 });
 
 test("a component that caught what it read is no part of a built page", async () => {
-  const built = async (menu: string, cart = "await getUser()", given = "null") => {
-    const site = await build(
-      {
-        "user.ts": `import { cookies, headers } from "next/headers";
+  const cases: [string, string, string?, string?][] = [
+    ["a", '"menu"'],
+    ["b", '"menu"', "await both()"],
+    ["c", '"menu"', "await given", "getUser()"],
+    ["d", '"menu"', "await cached()"],
+    ["e", "await getUser().catch(() => null)"],
+    ["f", "await cached().catch(() => null)", "await cached()"],
+    ["g", "await caught()", "await caught(); await getUser()"],
+  ];
+  const site = await build(
+    {
+      "user.ts": `import { cookies, headers } from "next/headers";
 import { cache } from "react";
 export const getUser = async () => (await cookies()).get("user")?.value;
 export const cached = cache(getUser);
 export const caught = cache(async () => { try { return await getUser(); } catch { return null; } });
 export const both = () => Promise.all([cookies(), headers()]);`,
-        "app/page.tsx": `import { Suspense } from "react";
-import * as user from "../user";
+      ...Object.fromEntries(
+        cases.map(([name, menu, cart = "await getUser()", given = "null"]) => [
+          `app/${name}/page.tsx`,
+          `import { Suspense } from "react";
+import * as user from "../../user";
 const { getUser, cached, caught, both } = user;
 async function Menu({ given }) { return <b>{${menu}}</b>; }
 async function Cart({ given }) { ${cart}; return <i>cart</i>; }
 export default function Page() {
   return <main><Suspense fallback="…"><Cart given={${given}} /></Suspense><Menu /></main>;
 }`,
-      },
-      { workers: true },
-    );
-    return site.has("index.html");
-  };
-  expect(await built('"menu"')).toBe(true);
-  expect(await built('"menu"', "await both()")).toBe(true);
-  expect(await built('"menu"', "await given", "getUser()")).toBe(true);
-  expect(await built('"menu"', "await cached()")).toBe(true);
-  expect(await built("await getUser().catch(() => null)")).toBe(false);
-  expect(await built("await cached().catch(() => null)", "await cached()")).toBe(false);
-  expect(await built("await caught()", "await caught(); await getUser()")).toBe(false);
+        ]),
+      ),
+    },
+    { server: true },
+  );
+  for (const name of ["a", "b", "c", "d"]) expect(site.has(`${name}.html`), name).toBe(true);
+  for (const name of ["e", "f", "g"]) expect(site.has(`${name}.html`), name).toBe(false);
 });
 
 test("an action nothing imports has no endpoint", async () => {
@@ -854,7 +864,7 @@ test("build.target and build.assetsDir", async () => {
         'import "./a.css";import { Counter } from "../counter";',
       ),
     },
-    { workers: true },
+    {},
     { target: "safari14", assetsDir: "files" },
   );
   expect(site.read("index.html")).toContain(".a{left:1px;right:1px}");
@@ -869,17 +879,19 @@ const waiting = (start: string, name = "Counter") =>
   );
 
 test("a page loads no Preact with itself", async () => {
-  for (const start of [undefined, "use", "visible", "idle"]) {
-    const code = start ? waiting(start) : COUNTER;
-    const site = await build({ "counter.tsx": code, "app/page.tsx": use('label="a"') });
-    const html = site.read("index.html");
-    expect(
-      [...html.matchAll(/modulepreload" href="\/assets\/([a-z]+)-/g)].map(([, name]) => name),
-    ).toEqual(["wake"]);
-    expect(html).toMatch(/\(\["\/assets\/rest-\w+-[\w-]+\.js","\/assets\/runtime-/);
-    expect(html).toMatch(start ? new RegExp(`\\{"?\\w{8}"?:["\`]${start}["\`]\\}`) : /\],\{\}\)/);
-    expect(site.scripts().some((name) => name.startsWith("counter-"))).toBe(false);
-  }
+  await Promise.all(
+    [undefined, "use", "visible", "idle"].map(async (start) => {
+      const code = start ? waiting(start) : COUNTER;
+      const site = await build({ "counter.tsx": code, "app/page.tsx": use('label="a"') });
+      const html = site.read("index.html");
+      expect(
+        [...html.matchAll(/modulepreload" href="\/assets\/([a-z]+)-/g)].map(([, name]) => name),
+      ).toEqual(["wake"]);
+      expect(html).toMatch(/\(\["\/assets\/rest-\w+-[\w-]+\.js","\/assets\/runtime-/);
+      expect(html).toMatch(start ? new RegExp(`\\{"?\\w{8}"?:["\`]${start}["\`]\\}`) : /\],\{\}\)/);
+      expect(site.scripts().some((name) => name.startsWith("counter-"))).toBe(false);
+    }),
+  );
 });
 
 test("one that waits has its own file when it's big, with what it imports", async () => {
@@ -897,11 +909,15 @@ test("one that waits has its own file when it's big, with what it imports", asyn
     });
     return site.scripts().some((name) => name.startsWith("counter-"));
   };
-  for (const start of ["use", "visible", "idle"]) {
-    expect(await hasFile(small, start)).toBe(false);
-    expect(await hasFile(big, start)).toBe(true);
-  }
-  for (const start of [undefined, "load"]) expect(await hasFile(big, start)).toBe(false);
+  await Promise.all([
+    ...["use", "visible", "idle"].flatMap((start) => [
+      hasFile(small, start).then((found) => expect(found, `small ${start}`).toBe(false)),
+      hasFile(big, start).then((found) => expect(found, `big ${start}`).toBe(true)),
+    ]),
+    ...[undefined, "load"].map((start) =>
+      hasFile(big, start).then((found) => expect(found, `big ${start}`).toBe(false)),
+    ),
+  ]);
 });
 
 test("what keeps typed text and opens dialogs is only on sites that need it", async () => {
@@ -918,32 +934,39 @@ export function Box() {
     });
     return site.scripts().some((name) => site.read("assets/" + name).includes(word));
   };
-  for (const start of [undefined, "load"]) {
-    expect(await has("defaultSelected", "<input />", start)).toBe(true);
-    expect(await has("defaultSelected", "<b />", start)).toBe(false);
-  }
-  for (const name of ["commandFor", "commandfor"])
-    expect(await has("commandForElement", `<button ${name}="a" />`)).toBe(true);
-  expect(await has("commandForElement", "<b />")).toBe(false);
+  await Promise.all([
+    ...[undefined, "load"].flatMap((start) => [
+      has("defaultSelected", "<input />", start).then((found) => expect(found).toBe(true)),
+      has("defaultSelected", "<b />", start).then((found) => expect(found).toBe(false)),
+    ]),
+    ...["commandFor", "commandfor"].map((name) =>
+      has("commandForElement", `<button ${name}="a" />`).then((found) => expect(found).toBe(true)),
+    ),
+    has("commandForElement", "<b />").then((found) => expect(found).toBe(false)),
+  ]);
 });
 
 test('a "use client" file that only calls useId is plain HTML', async () => {
-  for (const imports of [
-    'import { useId } from "react";',
-    'import * as React from "react";\nconst useId = React.useId;',
-  ]) {
-    const site = await build({
-      "field.tsx": `"use client";
+  await Promise.all(
+    [
+      'import { useId } from "react";',
+      'import * as React from "react";\nconst useId = React.useId;',
+    ].map(async (imports) => {
+      const site = await build({
+        "field.tsx": `"use client";
 ${imports}
 export function Field({ label }) {
   const id = useId();
   return <><label htmlFor={id}>{label}</label><input id={id} /></>;
 }`,
-      "app/page.tsx": page('<Field label="Name" />', 'import { Field } from "../field";'),
-    });
-    expect(site.scripts()).toEqual([]);
-    expect(site.read("index.html")).toMatch(/<label for="([^"]+)">Name<\/label><input id="\1"\/?>/);
-  }
+        "app/page.tsx": page('<Field label="Name" />', 'import { Field } from "../field";'),
+      });
+      expect(site.scripts()).toEqual([]);
+      expect(site.read("index.html")).toMatch(
+        /<label for="([^"]+)">Name<\/label><input id="\1"\/?>/,
+      );
+    }),
+  );
 });
 
 test("a budget counts client components that could be on the screen, not those that wait", async () => {
@@ -965,17 +988,19 @@ test("a budget counts client components that could be on the screen, not those t
     );
   };
   // Preact for the box is over 2 KB, and the library over 10.
-  await expect(site("", 10)).rejects.toThrow(
-    /JS\): \/ has \d{2}\.\d KB of JS, with its client components that have no hydrate\.$/,
-  );
-  for (const start of ["use", "visible", "idle"]) {
-    await site(start, 10);
-    await expect(site(start, 2)).rejects.toThrow(/JS\): \/box has \d\.\d KB of JS, with/);
-  }
-  await build(
-    { "counter.tsx": waiting("use"), "app/page.tsx": use('label="a"') },
-    { budget: { js: 2 } },
-  );
+  await Promise.all([
+    expect(site("", 10)).rejects.toThrow(
+      /JS\): \/ has \d{2}\.\d KB of JS, with its client components that have no hydrate\.$/,
+    ),
+    ...["use", "visible", "idle"].flatMap((start) => [
+      site(start, 10),
+      expect(site(start, 2)).rejects.toThrow(/JS\): \/box has \d\.\d KB of JS, with/),
+    ]),
+    build(
+      { "counter.tsx": waiting("use"), "app/page.tsx": use('label="a"') },
+      { budget: { js: 2 } },
+    ),
+  ]);
 });
 
 test("preact/compat does not leak into the shared runtime chunk", async () => {
@@ -1000,7 +1025,7 @@ test("speculation rules exclude dynamic pages and prerender static ones", async 
       "app/account/page.tsx": `import { cookies } from "next/headers";
 export default async function Page() { return <p>{(await cookies()).size}</p>; }`,
     },
-    { workers: true },
+    { server: true },
   );
   const match = /<script type="speculationrules">(.*?)<\/script>/.exec(site.read("index.html"))!;
   const rules = JSON.parse(match[1]!) as {

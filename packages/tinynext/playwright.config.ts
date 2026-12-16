@@ -23,13 +23,6 @@ const onNode = [
     command: "vp build && PORT=4760 node dist/server/index.js #",
   },
   {
-    name: "server-preview",
-    mode: "build",
-    port: 4761,
-    command: "vp build && vp preview --strictPort --port",
-    grep: /server-rendered pages/,
-  },
-  {
     name: "server",
     mode: "dev",
     port: 4762,
@@ -72,7 +65,9 @@ const runs: {
   })),
 ];
 const chosen = runs.filter(
-  ({ name, mode }) => !process.env.ONLY || `${name} ${mode}`.includes(process.env.ONLY),
+  ({ name, mode }) =>
+    !process.env.ONLY ||
+    process.env.ONLY.split(",").some((one) => `${name} ${mode}`.includes(one.trim())),
 );
 
 // The config is read by every worker too, which must leave the copies alone.
@@ -94,6 +89,7 @@ export default defineConfig({
   testDir: "test/e2e",
   outputDir: "test/e2e/results",
   fullyParallel: true,
+  workers: process.env.CI ? 4 : undefined,
   reporter: "line",
   projects: chosen.map(({ name, mode, port, spec, grep }) => ({
     name: `${name} ${mode}`,

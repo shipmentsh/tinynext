@@ -168,6 +168,8 @@ test("images of other sites", async () => {
       images: {
         remotePatterns: [{ protocol: "https", hostname: "*.example.com", pathname: "/x/**" }],
         formats: ["image/avif"],
+        deviceSizes: [640, 1000],
+        imageSizes: [384],
       },
     },
   );
@@ -189,7 +191,7 @@ test("images of other sites", async () => {
   ).toHaveLength(1);
 });
 
-test.each([
+test.concurrent.each([
   ["*.example.com", "https://localhost/x.example.com/a.jpg"],
   ["**.example.com", "https://evil.test/x.example.com/a.jpg"],
   ["**.example.com", "https://evil.test/?.example.com/"],

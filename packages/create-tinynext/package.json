@@ -31,7 +31,6 @@
   "type": "module",
   "scripts": {
     "build": "vp pack",
-    "test": "vp test",
     "check": "vp check",
     "format": "vp check --fix",
     "prepack": "bun run build && rm -rf starters && mkdir starters && cp -R ../../starters/static ../../starters/workers ../../starters/no-tailwind starters/",
@@ -48,8 +47,8 @@
     "preact": "11.3.0",
     "tailwindcss": "4.3.5",
     "tinynext": "workspace:*",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
-    "vite-plus": "1.10.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
+    "vite-plus": "1.11.0"
   },
   "engines": {
     "node": ">=24.11"

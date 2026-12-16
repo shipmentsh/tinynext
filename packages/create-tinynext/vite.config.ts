@@ -8,6 +8,11 @@ export default defineConfig({
   fmt: { ...tinynext.fmt, ignorePatterns },
   lint: { ...tinynext.lint, ignorePatterns },
   test: { include: ["test/*.test.ts"] },
+  run: {
+    tasks: {
+      test: { command: "vp test", dependsOn: [{ task: "build", from: "devDependencies" }] },
+    },
+  },
   pack: {
     entry: "src/index.ts",
     format: "esm",

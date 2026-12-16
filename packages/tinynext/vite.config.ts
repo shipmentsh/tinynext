@@ -35,6 +35,12 @@ export default defineConfig({
     },
   },
   test: { include: ["test/*.test.ts"] },
+  run: {
+    tasks: {
+      test: { command: "vp test", dependsOn: ["build"] },
+      "test:e2e": { command: "playwright test", dependsOn: ["build"], cache: false },
+    },
+  },
   pack: [
     {
       ...pack,
