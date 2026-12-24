@@ -18,6 +18,14 @@ export interface Tags {
   foot: string;
 }
 
+/** What the server adds to a page it renders. */
+export interface PageTags extends Tags {
+  /** The script of its live parts. */
+  part?: string;
+  /** Its styles and fonts, as a `Link` header. */
+  link?: string;
+}
+
 export const escapeHtml = (text: unknown) =>
   String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 

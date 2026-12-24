@@ -66,6 +66,10 @@ export const Other = () => <p className={bold.className} onClick={useState()[1]}
   // The files are the same here, so there's one.
   expect(preloads).toHaveLength(1);
   expect(site.has(/href="\/([^"]+)"/.exec(preloads[0]!)![1]!)).toBe(true);
+  const font = /href="([^"]+)"/.exec(preloads[0]!)![1]!;
+  expect(site.read("_headers")).toContain(
+    `/\n  Link: <${font}>; rel=preload; as=font; crossorigin\n`,
+  );
   const css = /<style>(.*?)<\/style>/s.exec(html)![1]!;
   expect(css).toContain("--sans:");
   expect(css).toMatch(/font-family:\s*Open Sans Fallback;src:local\(Arial\);ascent-override/);
@@ -91,6 +95,50 @@ export const font = ${call};`,
     ),
   };
   await expect(build(files)).rejects.toThrow(message);
+});
+
+test("a font with split has everyday characters in a file of their own", async () => {
+  const asked: string[] = [];
+  answer((url) => {
+    if (!url.includes("googleapis"))
+      return new Uint8Array([...woff2, url.includes("latin") ? 0 : 1]);
+    const text = new URL(url).searchParams.get("text");
+    if (text === null) return face("latin", "normal", "400") + face("latin-ext", "normal", "400");
+    asked.push(text);
+    return face("small", "normal", "400")
+      .replace(/^.*\n/, "")
+      .replace("}", "unicode-range: U+20-7E; }");
+  });
+  const site = await build({
+    "app/page.tsx": page(
+      "<p className={font.className}>Señor</p>",
+      `import { Open_Sans } from "next/font/google";
+const font = Open_Sans({ subsets: ["latin"], split: true });`,
+    ),
+  });
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toContain("abc");
+  expect(asked[0]).toContain("ñ");
+  expect(asked[0]).not.toContain("é");
+  const html = site.read("index.html");
+  // Only the small one is fetched first, and its rule is the last, which browsers take.
+  expect(html.match(/<link[^>]*as="font"[^>]*>/g)).toHaveLength(1);
+  expect(html).toMatch(/<link[^>]*open-sans-first-[^>]*>/);
+  const css = site
+    .files()
+    .filter((name) => name.endsWith(".css"))
+    .reduce((all, name) => all + site.read(name), html);
+  expect(css.lastIndexOf("open-sans-first-")).toBeGreaterThan(css.lastIndexOf("open-sans-latin-"));
+  await expect(
+    build({
+      "app/a.woff2": woff2,
+      "app/page.tsx": page(
+        "<p />",
+        `import local from "next/font/local";
+export const font = local({ src: "./a.woff2", split: true });`,
+      ),
+    }),
+  ).rejects.toThrow("only Google's fonts can have split.");
 });
 
 test("fonts of the site's own", async () => {
@@ -127,6 +175,26 @@ export const font = local({ src: "./gone.woff2" });`,
       ),
     }),
   ).rejects.toThrow("localFont: ./gone.woff2 doesn't exist.");
+});
+
+test('a font with load: "idle" is fetched after the page', async () => {
+  const site = await build({
+    "app/fonts/a.woff2": woff2,
+    "fonts.ts": `import local from "next/font/local";
+export const late = local({ src: "./app/fonts/a.woff2", variable: "--late", load: "idle" });`,
+    "app/page.tsx": page("<p className={late.variable} />", 'import { late } from "../fonts";'),
+    "app/other/page.tsx": page("<p />"),
+  });
+  const html = site.read("index.html");
+  expect(html).not.toContain('as="font"');
+  const [css] = /<style>.*?<\/style>/s.exec(html)!;
+  expect(css).toMatch(/--late:"late_\w+", "late_\w+ Fallback"/);
+  // Only its fallback's, so that its text is in that.
+  expect(css.match(/@font-face/g)).toHaveLength(1);
+  const [, sheet] = /<link rel="stylesheet" href="\/([^"]+)" media="not all"><script>/.exec(html)!;
+  const [, file] = /src:url\(\/(assets\/a-\w+\.woff2)\) format/.exec(site.read(sheet!))!;
+  expect([...site.bytes(file!)]).toEqual([...woff2]);
+  expect(site.read("other.html")).not.toContain("not all");
 });
 
 test("fonts of a package", async () => {

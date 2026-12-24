@@ -85,7 +85,7 @@ options.vnode = (vnode) => {
   previous?.(vnode);
 };
 
-const MARKER = /<!--(\/?\$(?:[cinl]|s!?)[^>]*)-->/g;
+const MARKER = /<!--(\/?\$(?:[cil]|s[n!]?)[^>]*)-->/g;
 const LIVE = /<!--\$l([^>]+)--><!--\$s!-->/g;
 
 /** Names parts by their place, which no order of loading changes. */
@@ -107,7 +107,7 @@ function name(html: string) {
 function clean(html: string, live: string[]) {
   const inside: string[] = [];
   return html.replace(MARKER, (marker, text: string) => {
-    const kind = text.startsWith("/") ? text[2]! : text[1]!;
+    const kind = /\$(?:sn|.)/.exec(text)![0].at(-1)!;
     if (kind !== "l" && kind !== "s") {
       if (text.startsWith("/")) inside.pop();
       else inside.push(kind);

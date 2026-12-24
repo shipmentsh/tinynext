@@ -110,7 +110,7 @@ Then `vite dev`, `vite build` and `vite preview`. The site is in `dist/`, with a
 
 A file that starts with `"use client"` runs in the browser too. Props can be plain values, dates, maps, sets, promises, JSX and server actions, and the rest of the page stays HTML. A whole page can be one. Server components can be children of client components.
 
-Only the components a page renders are in its script. A `"use client"` file without state, effects, handlers or anything else for the browser is left as plain HTML, and so is one that only uses `useId`. A component that uses a library or `next/dynamic` is fetched on its own: what's on the screen first, then the rest in the page's order.
+Only the components a page renders are in its script. A `"use client"` file without state, effects, handlers or anything else for the browser is left as plain HTML, and so is one that only uses `useId`. A component that uses `next/dynamic`, or more than about 10 KB of libraries, is fetched on its own: what's on the screen first, then the rest in the page's order.
 
 A file can say when its components hydrate, with `export const hydrate`:
 
@@ -121,9 +121,11 @@ A file can say when its components hydrate, with `export const hydrate`:
 | `"idle"` | When the page is idle, after the rest. |
 | `"load"` | With the page, wherever it is. |
 
-That's when it starts. Its code is in the page's script when it's small, since fetching it later takes another round trip. With a library, or more than about 2 KB of its own gzipped, it's fetched at the times above.
+That's when it starts. Its code is in the page's script when it's small, since fetching it later takes another round trip. With more than about 2 KB gzipped, libraries included, it's fetched at the times above. What a few of those share is in one file when it's small, so it isn't a request for each piece, and a large library stays in its own.
 
 Without one, a component on the screen starts as soon as its code is there, and the rest when the page is idle. One without a box, such as a closed dialog, counts as the rest. A page loads about 1 KB of JavaScript with itself, which fetches Preact once a component needs it. When all of them are `"visible"`, that's never for a visitor who doesn't scroll to one. A page with a `"load"` component has Preact with itself, which saves a round trip, so it's for what is typed in or dragged straight away. Buttons with `commandfor` open dialogs and popovers without JavaScript, so in a browser that doesn't have it yet, a component with one starts with the page. In dev, every component starts with the page. Next.js and vinext don't read `hydrate`.
+
+It also works in JSX that a server component passes to a client one, such as the panels of tabs: the client component starts without it, and it starts at its own time, with the context it's in. `"visible"` in a panel that's hidden waits until it's shown. `"idle"` doesn't, so it's ready before the panel opens, even when the tabs don't render that panel yet and its HTML isn't in the page. They start one at a time, in the page's order, so the first panel comes first. That adds about 0.9 KB to the pages that do it, and nothing to others.
 
 The build prints the JavaScript and CSS each page loads with itself and later, gzipped. `tinynext({ budget: { js: 20, css: 10 } })`, in KB, stops it when a page loads more. Components without `hydrate` count with all they bring, since they could be on the screen, and those with `"use"`, `"visible"` or `"idle"` don't, unless they're small and in the script of one that does.
 
@@ -198,6 +200,8 @@ export default {
 };
 ```
 
+Each page's styles and preloaded fonts are also in its `Link` header, so with Early Hints on (Speed > Settings > Content Optimization in the domain's dashboard) browsers fetch them before the page arrives. `_headers` takes 100 rules, so on a larger site the pages nearest the home page have it, after the rules of the site's own.
+
 Cloudflare looks for a file first, so list the Worker's paths in `assets: { runWorkerFirst: ["/api/*"] }`; the site adds its own. The Worker that renders pages while building has the site's bindings, but not those to the site's own Worker, such as its Durable Objects. The project's other Workers aren't running yet, so a page can't call one while it's built.
 
 A Vite plugin can say all of this for a site: its `api.tinynext.workers` is options of Cloudflare's plugin. A package with other code for the server, as in Next.js's `react-server`, exports it under the condition `tinynext`.
@@ -209,6 +213,10 @@ A Vite plugin can say all of this for a site: its `api.tinynext.workers` is opti
 Pages rendered for each request and client components can ask for images the build doesn't know, such as one from a database. With a server, `/_next/image` resizes those, unless there's a `loaderFile`. `server` does it with Sharp, and keeps up to 64 MB of them in memory. Workers do it with Cloudflare Images, which is free for 5,000 images a month (each size is one) and then $0.50 per 1,000. A site without such pages never uses it. Without a server, a client component's image has its original when its `src` is a string and the page didn't render it.
 
 `next/font/google` and `next/font/local` are only CSS: the build downloads the files, so visitors ask Google for nothing, and makes a fallback with the same size so text doesn't move. Options are written out in the call, which is at the top of a file.
+
+A browser fetches a font as soon as any text on the page uses it, even far down. `load: "idle"`, which is tinynext's own option, is for fonts below the first screen: they're fetched once the page has loaded and is idle, and until then their text is in the fallback of the same size. Those of text that's hidden, such as in a tab that isn't open, come last, after the client components with `hydrate = "idle"`. It's never preloaded.
+
+`split: true`, for Google's fonts and also tinynext's own, is for a font whose text is mostly English: the build asks Google for a file with only the letters, digits and signs of everyday text and what else the site's files have, which is about a quarter smaller. Other characters, such as accents a visitor types, come from the whole file, which the browser fetches the first time there's one. A weight that's used on its own is smaller still: `weight: "500"`.
 
 `page.mdx` is a page and any `.mdx` file can be imported, compiled by [Sätteri](https://github.com/bruits/satteri). `mdx-components.tsx` is optional, and a file's frontmatter is the variable `frontmatter`, such as in `export const metadata = { title: frontmatter.title }`. Tables and other GitHub Markdown work. `tinynext({ mdx: { features, mdastPlugins, hastPlugins } })` has Sätteri's options, such as a plugin for highlighting. Remark and rehype plugins don't work in it.
 

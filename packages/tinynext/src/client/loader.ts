@@ -7,8 +7,11 @@ import {
   COMMANDS,
   DEV,
   FIELDS,
+  FONTS,
   IDS,
   LAZY,
+  NESTED,
+  POINT,
   SLOTS,
   TYPES,
   VISIBLE,
@@ -17,20 +20,32 @@ import {
 
 import { call } from "./call.js";
 import { Ids } from "./ids.js";
+import type { Nested } from "./nested.js";
 import { Settled } from "./settled.js";
-import { comments, elements, end, hasBox, idle, NEAR, needsNow, placeOf, watch } from "./wake.js";
+import {
+  comments,
+  elements,
+  end,
+  hasBox,
+  idle,
+  NEAR,
+  needsNow,
+  placeAt,
+  placeOf,
+  watch,
+} from "./wake.js";
 import type { Place, Start } from "./wake.js";
 
 type Props = Record<string, unknown>;
 type Components = Record<string, ComponentType<Props>>;
 type Loads = Record<string, () => Promise<ComponentType<Props>>>;
 
-const components: Components = {};
+export const components: Components = {};
 const loads: Loads = {};
-const starts: Record<string, Start> = {};
+export const starts: Record<string, Start> = {};
 
 /** What an element needs that isn't fetched yet. */
-const missing = new Set<string>();
+let missing = new Set<string>();
 
 const types = {
   Date,
@@ -55,12 +70,31 @@ const revive =
       }
     : undefined;
 
-/** From its marker: $i, or $n in another's JSX, with its index, then its id and props. */
+type MakeNested = (props: Props, $: Nested, starting: boolean) => VNode;
+let makeNested: MakeNested;
+
+/** For nested.ts, which only pages that need it have. */
+export const useNested = (make: MakeNested) => void (makeNested = make);
+
+/** Whether what's read now is about to start, and not only looked through for what it needs. */
+let starting = false;
+
+/** From its marker: $i, or $n in another's JSX, or $sn there with a start of its own, with its index, then its id and props. */
 function element(data: string): VNode {
   const at = data.indexOf("[");
+  const waits = NESTED && data[1] === "s";
+  const others = missing;
+  if (waits) missing = new Set();
   const [id, props] = JSON.parse(data.slice(at), revive) as [string, Props];
   if (LAZY && !components[id]) missing.add(id);
-  const of = components[id]!;
+  if (waits) {
+    const ids = [...missing];
+    missing = others;
+    const $ = { id, index: +data.slice(3, at), ids, unseen: scope !== document };
+    return makeNested(props, $, starting);
+  }
+  // One in what waits isn't there yet.
+  const of = NESTED && !components[id] ? (own: Props) => h(components[id]!, own) : components[id]!;
   return (IDS ? h(Ids, { ...props, $: { index: +data.slice(2, at), of } }) : h(of, props)) as VNode;
 }
 
@@ -114,7 +148,10 @@ function read(node: Node | null, last: Node | null) {
       const children = alone(read(get(inner, "firstChild"), null));
       if (children) attributes.children = children;
       out.push(h(of, attributes));
-    } else if ((node as Comment).data.startsWith("$n")) {
+    } else if (
+      (node as Comment).data.startsWith("$n") ||
+      (NESTED && (node as Comment).data.startsWith("$sn"))
+    ) {
       out.push(element((node as Comment).data));
       node = end(node as Comment)!;
     }
@@ -179,8 +216,10 @@ function needs(data: string) {
   return ids;
 }
 
+export const isLoaded = (ids: string[]) => ids.every((one) => components[one]);
+
 /** Tries again once when it fails. */
-const load = (ids: string[]) =>
+export const load = (ids: string[]) =>
   Promise.all(ids.map(async (id) => (components[id] ??= await loads[id]!().catch(loads[id]))));
 
 /** Whether any of its elements is on the screen. What has no box never is, as in watch. */
@@ -191,7 +230,7 @@ const onScreen = (first: Comment, last: Comment) =>
   });
 
 /** The fields that were changed before their component started, which takes them back when it does. Returns what changes them again, so the component knows. */
-function typed(place: Pick<Place, "first" | "last">) {
+export function typed(place: Pick<Place, "first" | "last">) {
   const changed = elements(place)
     .flatMap((one) => [one, ...one.querySelectorAll("input,textarea,select")])
     .flatMap((one) => {
@@ -219,6 +258,16 @@ function typed(place: Pick<Place, "first" | "last">) {
   };
 }
 
+/** Clicks a button again that was clicked before it started. */
+export const replay = ({ clicked, click }: Place) =>
+  POINT ? clicked?.dispatchEvent(new MouseEvent("click", click)) : clicked?.click();
+
+let turn: Promise<unknown> | undefined;
+
+/** Runs one at a time, each when the page is idle. */
+export const inTurn = (run: () => unknown) =>
+  (turn = (turn ?? Promise.resolve()).then(idle).then(run).catch(reportError));
+
 type Waiting = { ids: string[]; start: () => void };
 
 /** Fetches them together, and starts one at a time so the page stays responsive. */
@@ -231,7 +280,7 @@ async function startLater(waiting: Waiting[]) {
 }
 
 /** Hydrates each client component. Those with a library or a start of their own are fetched: what's on the screen first, then the rest in order, and when the page is idle those that wait to be used. */
-export function scan() {
+export function scan(): Promise<unknown> | void {
   const first: Promise<void>[] = [];
   const later: Waiting[] = [];
   const waiting: string[][] = [];
@@ -259,7 +308,9 @@ export function scan() {
     marker.data = "";
     const run = () => {
       const again = FIELDS && typed({ first: marker, last });
+      if (NESTED) starting = true;
       const made = element(data);
+      if (NESTED) starting = false;
       hydrate(CATCH && around ? h(Catch, { around, children: made }) : made, root(marker, last));
       if (again) again();
     };
@@ -275,7 +326,14 @@ export function scan() {
       place.started = true;
       if (VISIBLE) for (const stop of stops) stop();
       run();
-      place.clicked?.click();
+      // What was used could be in one of its own that waits.
+      const inner = NESTED && placeAt(place.used);
+      if (inner) {
+        inner.clicked = place.clicked;
+        inner.click = place.click;
+        inner.use!();
+      } else if (POINT) replay(place);
+      else place.clicked?.click();
     };
     if (!LAZY) {
       place.use = go;
@@ -294,8 +352,7 @@ export function scan() {
     place.near = () => void load(ids).catch(reportError);
     if (place.hovered) place.near();
     // Started in the same event when it's fetched already.
-    place.use = () =>
-      ids.every((one) => components[one]) ? go() : void begin().catch(reportError);
+    place.use = () => (isLoaded(ids) ? go() : void begin().catch(reportError));
     if (place.used || (COMMANDS && needsNow(place))) first.push(begin().catch(reportError));
     else if (start === "use") waiting.push(ids);
     else if (start === "idle" || (!start && !seen)) later.push({ ids, start: go });
@@ -309,7 +366,7 @@ export function scan() {
     }
   }
   if (LAZY && (later.length || waiting.length))
-    void Promise.all(first)
+    return Promise.all(first)
       .then(idle)
       .then(() => {
         for (const ids of waiting) void load(ids).catch(reportError);
@@ -321,5 +378,10 @@ export function start(own: Components, lazy?: Loads, starting?: Record<string, S
   Object.assign(components, own);
   if (WAITS) Object.assign(starts, starting);
   if (LAZY) Object.assign(loads, lazy);
-  scan();
+  const started = scan();
+  // After those in another's JSX, which are in turn by then.
+  if (FONTS)
+    void Promise.resolve(started).then(() =>
+      inTurn(() => dispatchEvent(new Event("tinynext:idle"))),
+    );
 }

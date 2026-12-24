@@ -555,6 +555,161 @@ test("one that starts with the page, wherever it is", { tag: "@build" }, async (
   await expect(page.locator("#loaded")).toHaveAttribute("data-started", "true");
 });
 
+test("one in another's JSX has a start of its own", { tag: "@build" }, async ({ page }) => {
+  await scriptsOf(page, false);
+  const changed = await watchElements(page);
+  await page.goto("/starts/inside");
+  await expect(page.locator("#frame")).toHaveAttribute("data-started", "true");
+  const started = page.locator("[data-started]");
+  await expect(started).toHaveCount(1);
+  await page.locator("p", { hasText: "before" }).click();
+  // It's still as the server made it, in a tree that renders again.
+  await expect(page.locator("#inside")).toHaveText("inside 0 at - of 0");
+  await page.locator("#frame input").fill("typed");
+  await expect(page.locator("#frame label")).toHaveText("typed");
+  await expect(page.locator("#inside")).toHaveText("inside 0 at - of 1");
+  await expect(page.locator("#deep")).toHaveAttribute("data-started", "true");
+  await page.locator("#inside").click();
+  await expect(page.locator("#inside")).toHaveText(/^inside 1 at \d+ of 2$/);
+  await page.locator("#deep").click();
+  await expect(page.locator("#deep")).toHaveText("deep 1");
+  await expect(started).toHaveCount(3);
+  // Each of two copies.
+  for (const nth of [1, 0]) {
+    const copy = page.locator("#copy").nth(nth);
+    await copy.click();
+    await expect(copy).toHaveText(/^copy 1 at/);
+  }
+  expect(await changed()).toBe(0);
+  // A hidden one waits to be shown.
+  await expect(page.locator("#shown")).not.toHaveAttribute("data-started");
+  await page.locator("#open").click();
+  await page.locator("#shown").scrollIntoViewIfNeeded();
+  await expect(page.locator("#shown")).toHaveAttribute("data-started", "true");
+  // One that's taken away before it starts comes back.
+  await page.locator("#part").click();
+  await expect(page.locator("#parts > *")).toHaveCount(0);
+  await page.locator("#part").click();
+  await page.locator("#parted").click();
+  await expect(page.locator("#parted")).toHaveText(/^parted 1 at/);
+  await expect(page.locator("main")).toHaveText(/before.*text.*after/);
+});
+
+test(
+  "one in JSX that isn't rendered yet is fetched when the page is idle",
+  { tag: "@build" },
+  async ({ page }) => {
+    const fetched = await scriptsOf(page);
+    await page.addInitScript(() => {
+      window.requestIdleCallback = (run) => {
+        addEventListener("now-idle", () => run({ didTimeout: false, timeRemaining: () => 9 }));
+        return 0;
+      };
+    });
+    await page.goto("/starts/inside");
+    await expect(page.locator("#frame")).toHaveAttribute("data-started", "true");
+    // Its HTML isn't in the page, and the one it's in started without it.
+    expect(await page.content()).not.toContain('id="unopened"');
+    expect(fetched).not.toContain("unopened");
+    await expect
+      .poll(async () => {
+        await page.evaluate(() => dispatchEvent(new Event("now-idle")));
+        return fetched;
+      })
+      .toContain("unopened");
+    // Until it has run, which importing it again waits for.
+    await page.evaluate(async () => {
+      let file: string | undefined;
+      while (!file) {
+        await new Promise((done) => setTimeout(done, 20));
+        const all = performance.getEntriesByType("resource").map(({ name }) => name);
+        file = all.find((name) => name.includes("/unopened-"));
+      }
+      await import(file);
+      await new Promise((done) => setTimeout(done));
+    });
+    // It's there in the same task as the click.
+    const text = await page.evaluate(async () => {
+      document.querySelector<HTMLElement>("#open")!.click();
+      await Promise.resolve();
+      return document.querySelector("#closed")!.textContent;
+    });
+    expect(text).toBe("unopened 0");
+    await page.locator("#unopened").click();
+    await expect(page.locator("#unopened")).toHaveText("unopened 1");
+    await page.locator("p", { hasText: "before" }).click();
+    await expect(page.locator("#closed > div")).toHaveAttribute("data-clicks", "1");
+  },
+);
+
+test(
+  "one that's opened before the page is idle shows once it's fetched",
+  { tag: "@build" },
+  async ({ page }) => {
+    await scriptsOf(page, false);
+    await page.goto("/starts/inside");
+    await expect(page.locator("#frame")).toHaveAttribute("data-started", "true");
+    await page.locator("#open").click();
+    await page.locator("#unopened").click();
+    await expect(page.locator("#unopened")).toHaveText("unopened 1");
+  },
+);
+
+test(
+  "an early click on one in another's JSX counts once, where it was",
+  { tag: "@build" },
+  async ({ page }) => {
+    await scriptsOf(page, false);
+    await page.route(/\/assets\/rest-/, async (route) => {
+      await page.locator("#inside").click({ position: { x: 5, y: 5 } });
+      await route.continue();
+    });
+    await page.goto("/starts/inside");
+    await page.locator("p", { hasText: "before" }).hover();
+    await expect(page.locator("#inside")).toHaveText(/^inside 1 at [1-9]\d* of 1$/);
+  },
+);
+
+for (const path of ["/idle-font", "/idle-font/last"])
+  test(`a font can wait until the page is idle: ${path}`, { tag: "@build" }, async ({ page }) => {
+    const fetched: string[] = [];
+    page.on("request", (request) => fetched.push(request.url()));
+    await page.addInitScript(() => {
+      window.requestIdleCallback = (run) => {
+        addEventListener("now-idle", () => run({ didTimeout: false, timeRemaining: () => 9 }), {
+          once: true,
+        });
+        return 0;
+      };
+    });
+    await page.goto(path);
+    const width = () => page.locator("#shows").evaluate((one) => one.scrollWidth);
+    await page.waitForTimeout(300);
+    const fonts = () => fetched.filter((url) => /\/pacifico-\w+\.woff2$/.test(url)).length;
+    expect(fonts()).toBe(0);
+    const before = await width();
+    // What has loaded after each time it's idle: the hidden text's font is last.
+    const order: string[] = [];
+    await expect
+      .poll(async () => {
+        const loaded = await page.evaluate(() => {
+          dispatchEvent(new Event("now-idle"));
+          return [
+            ...document.querySelectorAll("#idle[data-started]"),
+            ...[...document.fonts].filter(({ status }) => status === "loaded"),
+          ].flatMap((one) =>
+            "family" in one ? (/(pacifico|unopened)_\w+"?$/.exec(one.family)?.[1] ?? []) : one.id,
+          );
+        });
+        for (const one of loaded) if (!order.includes(one)) order.push(one);
+        return order;
+      })
+      .toContain("unopened");
+    expect(order.at(-1)).toBe("unopened");
+    expect(order).toHaveLength(path === "/idle-font" ? 2 : 3);
+    expect(await width()).toBe(before);
+  });
+
 test("parallel routes, with a client component in one", async ({ page, request }) => {
   await page.goto("/panels");
   await expect(page.locator("h1")).toHaveText("Panels");

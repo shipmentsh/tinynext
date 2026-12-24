@@ -15,9 +15,15 @@ export declare const NAVIGATE: boolean;
 export declare const FIELDS: boolean;
 /** Whether any page has a button with `commandfor`. */
 export declare const COMMANDS: boolean;
+/** Whether a client component in another's JSX has a start of its own. */
+export declare const NESTED: boolean;
 /** Whether any client component exports `hydrate = "visible"`. */
 export declare const VISIBLE: boolean;
 /** Whether any client component can defer hydration past initial load. */
 export declare const WAITS: boolean;
+/** Whether any code reads where a click was. */
+export declare const POINT: boolean;
+/** Whether any font has `load: "idle"`. Those of hidden text wait for the client components. */
+export declare const FONTS: boolean;
 /** Whether it's the dev server, where every client component starts with the page. */
 export declare const DEV: boolean;

@@ -131,6 +131,8 @@ export function directives(site: Site): Plugin {
           const start = hydrateOf(body as never);
           if (start !== undefined && !STARTS.includes(start as Start))
             this.error(`${file}: hydrate is "use", "visible", "idle" or "load".`);
+          // In dev all start with the page.
+          const waits = start && start !== "load" && !site.dev;
           const { output } = transformWrapExport(blank(code, body as never), ast as never, {
             filter: (name) => /^[A-Z]/.test(name) || name === "default",
             runtime(value, name) {
@@ -141,7 +143,7 @@ export function directives(site: Site): Plugin {
                 ...(start && { start: start as Start }),
               };
               site.islands.set(island.id, island);
-              return `$$island("${island.id}", ${JSON.stringify(name === "default" ? nameOf(file) : name)}, ${value})`;
+              return `$$island("${island.id}", ${JSON.stringify(name === "default" ? nameOf(file) : name)}, ${value}${waits ? ", true" : ""})`;
             },
           });
           output.prepend(

@@ -89,8 +89,8 @@ function addParts(name: string, from: object) {
       parts.set(value, `${name}.${key}`);
 }
 
-/** Wraps a `"use client"` export where the server renders it. */
-export function island(id: string, name: string, component: unknown) {
+/** Wraps a `"use client"` export where the server renders it. `waits` says that it has a start of its own. */
+export function island(id: string, name: string, component: unknown, waits?: boolean) {
   if (isPlainObject(component)) addParts(name, component);
   if (typeof component !== "function") return component;
   const Component = component as FunctionComponent<Record<string, unknown>>;
@@ -168,7 +168,8 @@ export function island(id: string, name: string, component: unknown) {
     const [sent, real] = send({ ...props }, "") as [object, typeof props];
     current.islands.add(id);
     const index = current.nextIsland++;
-    const marker = `$${inside === null ? "i" : "n"}${index}`;
+    // Preact finds what's between $s and /$s again when one starts after what it's in.
+    const marker = `$${inside === null ? "i" : waits ? "sn" : "n"}${index}`;
 
     // What it's in could have a context it needs, so only the browser renders one that's unseen.
     const root =

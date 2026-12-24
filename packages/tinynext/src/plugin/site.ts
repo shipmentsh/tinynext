@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { normalizePath } from "vite";
 
-import type { Tags } from "../document.js";
+import type { PageTags } from "../document.js";
 import type { ImageOptions } from "./images.js";
 import type { MdxOptions } from "./mdx.js";
 import type { Budget } from "./report.js";
@@ -82,9 +82,11 @@ export class Site {
   /** RegExps of the paths the server's code answers, when there's no file. */
   paths: string[] = [];
   /** Scripts and styles of the pages the server renders. */
-  tags: Record<string, Tags & { part?: string }> = {};
+  tags: Record<string, PageTags> = {};
   /** Component ids, by page script. */
   scripts = new Map<string, string[]>();
+  /** Those of pages that have one with a start of its own in another's JSX. */
+  nested = new Set<string>();
   shared = new Set<string>();
   /** The paths generateStaticParams lists, by route file. */
   listed = new Map<string, string[]>();
@@ -93,6 +95,7 @@ export class Site {
     ACTIONS: true,
     TYPES: true,
     LAZY: false,
+    NESTED: false,
     NAVIGATE: true,
     IDS: true,
     CATCH: true,
@@ -100,6 +103,8 @@ export class Site {
     COMMANDS: true,
     VISIBLE: true,
     WAITS: true,
+    FONTS: false,
+    POINT: false,
   };
   /** Client components with a library or a start of their own, which the page's script fetches. */
   lazy = new Set<string>();
@@ -107,6 +112,8 @@ export class Site {
   resizes = false;
   /** The files of fonts that are fetched first, by their stylesheet. */
   fonts = new Map<string, string[]>();
+  /** The @font-face rules of fonts that wait until the page is idle, and where their URLs are from, by their stylesheet. */
+  idleFonts = new Map<string, { css: string; dir: string }>();
   /** Signs what server actions are bound to. Stable across deploys with NEXT_SERVER_ACTIONS_ENCRYPTION_KEY. */
   readonly key: string;
   /** CSS modules already included in the server's stylesheets. */

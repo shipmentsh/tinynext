@@ -1,4 +1,4 @@
-import { COMMANDS, VISIBLE } from "virtual:tinynext/flags";
+import { COMMANDS, NESTED, POINT, VISIBLE } from "virtual:tinynext/flags";
 
 /** When a client component starts, if its file says: on first use, once it's on the screen, when the page is idle, or with the page. */
 export type Start = "use" | "visible" | "idle" | "load";
@@ -9,8 +9,12 @@ export interface Place {
   last: Comment;
   /** A button clicked before it started, to click again once it has. */
   clicked?: HTMLElement | null;
-  /** Whether it was used before what starts it was there. */
-  used?: boolean;
+  /** That click, for where it was. */
+  click?: Event;
+  /** What was used in it before what starts it was there. */
+  used?: EventTarget | null;
+  /** Of one in another's JSX: whether what it's in hides it. */
+  isHidden?(): boolean;
   /** Whether the pointer went over it before what fetches its code was there. */
   hovered?: boolean;
   started?: boolean;
@@ -53,7 +57,7 @@ export const idle = () =>
 
 const follows = (one: Node, other: Node) => !!(one.compareDocumentPosition(other) & 4);
 
-function placeAt(node: EventTarget | null) {
+export function placeAt(node: EventTarget | null | undefined) {
   if (!(node instanceof Node)) return;
   for (const [first, place] of places)
     if (place.started || !first.isConnected) {
@@ -62,15 +66,20 @@ function placeAt(node: EventTarget | null) {
     } else if (follows(first, node) && follows(node, place.last)) return place;
 }
 
-function onEvent({ type, target }: Event) {
+function onEvent(event: Event) {
+  const { type, target } = event;
   const place = placeAt(target);
   if (!place) return;
   if (type === "pointerover") {
     place.hovered = true;
     place.near?.();
-  } else if (type === "click") place.clicked = buttonAt(target as Element);
-  else {
-    place.used = true;
+  } else if (type === "click") {
+    place.clicked = buttonAt(target as Element);
+    if (POINT) place.click = event;
+    // What it's in hears the second.
+    if (NESTED && place.clicked && place.isHidden) event.stopImmediatePropagation();
+  } else {
+    place.used = target;
     place.use?.();
   }
 }
@@ -114,12 +123,13 @@ export function elements({ first, last }: Place) {
   return found;
 }
 
-/** Runs once a client component is on the screen, or this far from it. What has no box never is, such as a dialog that's closed, and runs the other. Returns what stops it. */
+/** Runs once a client component is on the screen, or this far from it. What has no box never is, such as a dialog that's closed, and runs the other. One in another's JSX waits for what hides it to show it. Returns what stops it. */
 export function watch(place: Place, run: () => void, boxless: () => void, margin = "0px") {
   const observer = new IntersectionObserver(
     (entries) => {
       const seen = entries.some(({ isIntersecting }) => isIntersecting);
       if (!seen && entries.some(({ boundingClientRect }) => hasBox(boundingClientRect))) return;
+      if (NESTED && !seen && place.isHidden?.()) return;
       observer.disconnect();
       (seen ? run : boxless)();
     },

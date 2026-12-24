@@ -33,6 +33,7 @@
   "type": "module",
   "sideEffects": [
     "./*/client/forms.*",
+    "./dist/client/nested.js",
     "./dist/client/live.js",
     "./*/server/*"
   ],

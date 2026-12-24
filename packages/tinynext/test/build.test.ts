@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { createLogger } from "vite";
 import { afterAll, expect, test } from "vite-plus/test";
 
 import { directiveOf, scanSources } from "../src/plugin/sources.ts";
@@ -429,6 +430,48 @@ export function Lib() { const [n, set] = useState(9); return ${body}; }`),
   expect(size(before)).toBeLessThan(size(named));
 });
 
+test("small code that client components share is in one file, and large code in its own", async () => {
+  /** Source that doesn't get much smaller. */
+  const long = (from: number, size: number) =>
+    JSON.stringify(
+      Array.from({ length: size }, (_, i) =>
+        Math.sin(from + i)
+          .toString(36)
+          .slice(3),
+      ).join(""),
+    );
+  const component = (name: string, from: number, uses: string[]) => ({
+    [`${name}.tsx`]: `"use client";
+import { useState } from "react";
+${uses.map((one) => `import { ${one} } from "./${one}";`).join("\n")}
+export const hydrate = "visible";
+const own = ${long(from, 1500)};
+export function ${name}() { const [n, set] = useState(0); return <button onClick={() => set(n + 1)}>{n}{[${uses.join()}].map((one) => one.length)}{own[n]}</button>; }`,
+  });
+  const site = await build({
+    ...component("A", 1, ["all", "ac", "large"]),
+    ...component("B", 2000, ["all", "bc", "large"]),
+    ...component("C", 4000, ["all", "ac", "bc"]),
+    "all.ts": 'export const all = ["in all"];',
+    "ac.ts": 'export const ac = ["in ac"];',
+    "bc.ts": 'export const bc = ["in bc"];',
+    "large.ts": `export const large = ["in large", ${long(6000, 1500)}];`,
+    "app/page.tsx": page(
+      "<><A /><B /><C /></>",
+      'import { A } from "../A";\nimport { B } from "../B";\nimport { C } from "../C";',
+    ),
+  });
+  const code = site.scripts().map((name) => [name, site.read(`assets/${name}`)] as const);
+  const having = (part: string) => code.filter(([, one]) => one.includes(part));
+  expect(having("in all")).toHaveLength(1);
+  expect(having("in ac")).toEqual(having("in all"));
+  expect(having("in bc")).toEqual(having("in all"));
+  const [[large, text] = ["", ""]] = having("in large");
+  expect(text).not.toContain("in all");
+  // Only those that use the large one fetch it.
+  expect(having(`./${large}`).map(([name]) => name[0])).toEqual(["A", "B"]);
+});
+
 test("resource hints go into the head", async () => {
   const site = await build({
     "app/page.tsx": `import { preconnect, preinit, preload } from "react-dom";
@@ -580,10 +623,10 @@ test("only what a React import uses is in the script", async () => {
 const scriptOf = (site: Awaited<ReturnType<typeof build>>) =>
   site.read("assets/" + site.scripts().find((name) => name.startsWith("rest-")));
 
-test("a client component with a library is fetched on its own", async () => {
+test("a client component with a large library is fetched on its own", async () => {
   const library = {
     "node_modules/big/package.json": `{ "name": "big", "type": "module", "exports": "./index.js" }`,
-    "node_modules/big/index.js": `export const big = () => "${"a big library ".repeat(99)}";`,
+    "node_modules/big/index.js": `export const big = () => "${"a big library ".repeat(3000)}";`,
     "counter.tsx": COUNTER.replace(
       '"use client";',
       '"use client";\nimport { big } from "big";',
@@ -872,6 +915,56 @@ test("build.target and build.assetsDir", async () => {
   expect(site.read("_headers")).toContain("/files/*");
 });
 
+const BIG_CSS = Array.from({ length: 300 }, (_, i) => `.big${i} { order: ${i} }`).join("\n");
+const linksOf = (text: string) =>
+  [...text.matchAll(/^(\/.*)\n {2}Link: (.*)$/gm)].map(([, at, link]) => [at, link]);
+
+test("a page's styles are in its Link header", async () => {
+  const site = await build(
+    {
+      "app/big.css": BIG_CSS,
+      "app/small.css": ".small { order: 1 }",
+      "app/layout.tsx": `export default ({ children }) => <html><body>{children}</body></html>;`,
+      "app/page.tsx": page("<p />", 'import "./small.css";'),
+      "app/about/page.tsx": page("<p />", 'import "../big.css";'),
+      "app/not-found.tsx": page("<p />", 'import "./big.css";'),
+      "app/asked/page.tsx": `import "../big.css";
+export const dynamic = "force-dynamic";
+export default () => <p />;`,
+      "public/_headers": "/about\n  Link: </own.png>; rel=preload; as=image",
+    },
+    { server: true },
+  );
+  const href = /<link rel="stylesheet" href="([^"]+)">/.exec(site.read("about.html"))![1]!;
+  const link = `<${href}>; rel=preload; as=style`;
+  // Small styles are in the page, and no path is the 404 page's.
+  expect(linksOf(site.read("_headers"))).toEqual([
+    ["/about", "</own.png>; rel=preload; as=image"],
+    ["/about", link],
+  ]);
+  const { default: app } = await import(path.join(site.dir, "dist/server/handler.js"));
+  const linkAt = async (at: string) =>
+    (await app.fetch(new Request(`http://localhost${at}`))).headers.get("link");
+  expect(await linkAt("/about")).toBe(`</own.png>; rel=preload; as=image, ${link}`);
+  expect(await linkAt("/asked")).toBe(link);
+  expect(await linkAt("/")).toBe(null);
+});
+
+test("_headers has no more rules than Cloudflare takes", async () => {
+  const site = await build({
+    "app/big.css": BIG_CSS,
+    "app/page.tsx": page("<p />", 'import "./big.css";'),
+    "app/blog/[slug]/page.tsx": `import "../../big.css";
+export const generateStaticParams = () => Array.from({ length: 120 }, (_, i) => ({ slug: "a" + i }));
+export default () => <p />;`,
+    "app/z/page.tsx": page("<p />", 'import "../big.css";'),
+    "public/_headers": "# Own\n/own\n  X-Own: 1",
+  });
+  const headers = site.read("_headers");
+  expect(headers.match(/^\//gm)).toHaveLength(100);
+  expect(linksOf(headers).map(([at]) => at)).toEqual(expect.arrayContaining(["/", "/z"]));
+});
+
 const waiting = (start: string, name = "Counter") =>
   COUNTER.replace("Counter", name).replace(
     '"use client";',
@@ -916,6 +1009,61 @@ test("one that waits has its own file when it's big, with what it imports", asyn
     ]),
     ...[undefined, "load"].map((start) =>
       hasFile(big, start).then((found) => expect(found, `big ${start}`).toBe(false)),
+    ),
+  ]);
+});
+
+test("one that starts right away is in the page's script with its libraries, unless they're huge", async () => {
+  const hasFile = async (words: number, start?: string) => {
+    const text = Array.from({ length: words }, (_, i) => Math.sin(i).toString(36)).join("");
+    const site = await build({
+      "node_modules/lib/package.json": `{ "name": "lib", "type": "module", "exports": "./index.js" }`,
+      "node_modules/lib/index.js": `export const word = () => "${text}";\nexport const unused = () => "${"unused".repeat(9000)}";`,
+      "counter.tsx": (start ? waiting(start) : COUNTER)
+        .replace('"use client";', '"use client";\nimport { word } from "lib";')
+        .replace("{label}", "{word()}"),
+      "app/page.tsx": use('label="a"'),
+    });
+    return site.scripts().some((name) => name.startsWith("counter-"));
+  };
+  expect(
+    await Promise.all([
+      hasFile(10),
+      hasFile(1000),
+      hasFile(5000),
+      hasFile(10, "idle"),
+      hasFile(1000, "idle"),
+      hasFile(5000, "load"),
+    ]),
+  ).toEqual([false, false, true, false, true, false]);
+});
+
+test("the build says when a start is ignored", async () => {
+  const said: string[] = [];
+  const logger = createLogger("silent");
+  logger.warn = (text) => void said.push(text);
+  await build(
+    {
+      "counter.tsx": waiting("visible"),
+      "box.tsx": `"use client";
+import { useState } from "react";
+import { Counter } from "./counter";
+export const Box = ({ children }) => <div onClick={useState()[1]}>{children}<Counter label="a" /></div>;`,
+      "app/page.tsx": page("<Box />", 'import { Box } from "../box";'),
+      "frame.tsx": COUNTER.replace("Counter", "Frame"),
+      "later.tsx": waiting("visible", "Later"),
+      "app/about/page.tsx": page(
+        '<Frame><Later label="b" /></Frame>',
+        'import { Frame } from "../../frame";import { Later } from "../../later";',
+      ),
+    },
+    {},
+    {},
+    [{ name: "logger", config: () => ({ customLogger: logger }) }],
+  );
+  expect(said).toEqual([
+    expect.stringMatching(
+      /^ {2}counter\.tsx has hydrate = "visible", but starts with .*: box\.tsx\./,
     ),
   ]);
 });

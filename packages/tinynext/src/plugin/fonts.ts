@@ -17,6 +17,9 @@ interface Options {
   display?: string;
   variable?: string;
   preload?: boolean;
+  /** Not one of Next.js's. */
+  load?: "idle";
+  split?: boolean;
   fallback?: string[];
   adjustFontFallback?: boolean | string;
   /** Of Google's. */
@@ -64,6 +67,24 @@ const CHROME =
 const FACE = /(?:\/\* (.+?) \*\/\s*)?(@font-face\s*\{[^}]*\})/g;
 const FONT_URL = /url\((https:[^)]+)\)/;
 
+/** What most text is written in: what's on a keyboard, and the quotes, dashes, currencies and signs around it. */
+const EVERYDAY =
+  Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("") +
+  "\u00a0‘’“”–—…•·€£¥©®™°×−←→";
+/** What else Google's file for Latin has, such as accents. Other subsets have files of their own. */
+const LATIN = /[\u00a1-\u00ffŒœ]/g;
+
+/** What a font with `split` has in its first file: everyday characters, and those in the site's own files. */
+function charactersOf(root: string) {
+  const own = fs
+    .globSync("**/*.{tsx,ts,jsx,js,mdx,md,json}", {
+      cwd: root,
+      exclude: (name) => /^(node_modules|dist|\..+)$/.test(path.basename(name)),
+    })
+    .flatMap((file) => fs.readFileSync(path.join(root, file), "utf8").match(LATIN) ?? []);
+  return EVERYDAY + [...new Set(own)].sort().join("");
+}
+
 const text = JSON.stringify;
 const list = (value: string | string[] | undefined) =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -71,6 +92,7 @@ const list = (value: string | string[] | undefined) =>
 /** Makes a font's CSS and files of every call to next/font, which is then only its class names. */
 export function fonts(site: Site): Plugin {
   let dir = "";
+  let characters: string | undefined;
   /** Google's, which are the same every time. */
   const made = new Map<string, ReturnType<typeof make>>();
 
@@ -81,11 +103,16 @@ export function fonts(site: Site): Plugin {
     from: string,
     warn: (text: string) => void,
   ) {
+    if (!name && options.split) throw new Error("only Google's fonts can have split.");
+    // In dev it's one file.
+    const first = options.split && !site.dev ? (characters ??= charactersOf(site.root)) : null;
     const font = name
-      ? await google(name, options, dir, site.dev ? warn : null)
+      ? await google(name, options, dir, site.dev ? warn : null, first)
       : local(source!, options, dir, path.dirname(from));
     const { family } = font;
-    const faces = [...font.faces];
+    // The build has those that wait in a stylesheet of their own.
+    const waits = options.load === "idle" && !site.dev;
+    const faces = waits ? [] : [...font.faces];
     const families = [`'${family}'`];
     if (font.measured && options.adjustFontFallback !== false) {
       faces.push(await fallbackFace(`${family} Fallback`, font.measured, font.similar));
@@ -108,7 +135,8 @@ export function fonts(site: Site): Plugin {
     const file = normalizePath(path.join(dir, `${key}.css`));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, css(key));
-    if (options.preload !== false)
+    if (waits) site.idleFonts.set(site.rel(file), { css: font.faces.join("\n"), dir });
+    else if (options.preload !== false)
       site.fonts.set(
         site.rel(file),
         font.preload.map((one) => site.rel(one)),
@@ -336,6 +364,8 @@ async function google(
   options: Options,
   dir: string,
   warn: ((text: string) => void) | null,
+  /** The characters that get a file of their own, which is the first. */
+  first: string | null,
 ): Promise<Font> {
   const { url, weights, styles, isSerif } = googleUrl(name, options);
   const font: Font = {
@@ -347,22 +377,38 @@ async function google(
     styles,
   };
   const slug = name.replaceAll(" ", "-").toLowerCase();
-  try {
+  const facesAt = async (url: string, all?: string) => {
     const sheet = await download(url, path.join(dir, `google-${hash(url)}.css`));
-    const subsets = new Set<string>();
     const rules = [...fs.readFileSync(sheet, "utf8").matchAll(FACE)];
-    const files = await Promise.all(
-      rules.map(async ([, subset = "", rule = ""]) => {
+    return Promise.all(
+      rules.map(async ([, subset = all ?? "", rule = ""]) => {
         const from = FONT_URL.exec(rule)![1]!;
         const stem = [slug, subset, hash(from)].join("-").replace(/[^\w-]/g, "");
-        const file = await download(from, path.join(dir, `${stem}.woff2`));
-        subsets.add(subset);
-        if (options.subsets?.includes(subset) && !font.preload.includes(file))
-          font.preload.push(file);
-        return { subset, rule, file };
+        return { subset, rule, file: await download(from, path.join(dir, `${stem}.woff2`)) };
       }),
     );
-    font.faces = files.map(({ rule, file }) => rule.replace(FONT_URL, urlFrom(dir, file)));
+  };
+  try {
+    const [files, small] = await Promise.all([
+      facesAt(url),
+      first ? facesAt(`${url}&text=${encodeURIComponent(first)}`, "first") : [],
+    ]);
+    const subsets = new Set(files.map(({ subset }) => subset));
+    font.preload = [
+      ...new Set(
+        // The rest of Latin is only fetched for text that has it.
+        [...files.filter(({ subset }) => !small.length || subset !== "latin"), ...small]
+          .filter(({ subset }) => subset === "first" || options.subsets?.includes(subset))
+          .map(({ file }) => file),
+      ),
+    ];
+    // Of two rules with a character, browsers take the last. A space, which is what `load` asks for, is only in the small one.
+    font.faces = [...files, ...small].map(({ rule, file }) =>
+      (small.length ? rule.replace("U+0000-00FF", "U+00A1-00FF") : rule).replace(
+        FONT_URL,
+        urlFrom(dir, file),
+      ),
+    );
     const latin = files.filter(({ subset }) => subset === "latin");
     font.measured = nearest(latin.length ? latin : files, ({ rule }) => ({
       weight: /font-weight:\s*([^;]+)/.exec(rule)?.[1],
@@ -375,7 +421,7 @@ async function google(
     if (!warn || error instanceof TypeError) throw error;
     warn(`${name} couldn't be downloaded, so its fallback is shown.`);
   }
-  if (options.preload !== false && !options.subsets?.length)
+  if (options.preload !== false && !options.load && !options.subsets?.length)
     throw new Error("it needs subsets to preload, or preload: false.");
   return font;
 }

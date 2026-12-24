@@ -140,11 +140,17 @@ export async function page(
   return rendered;
 }
 
-export const document = (route: Route, rendered: Rendered) =>
-  new Response(toDocument(rendered, tagsFor(route, rendered)), {
+export function document(route: Route, rendered: Rendered) {
+  const tags = tagsFor(route, rendered);
+  return new Response(toDocument(rendered, tags), {
     status: rendered.status,
-    headers: { "content-type": HTML, "cache-control": "private, no-store" },
+    headers: {
+      "content-type": HTML,
+      "cache-control": "private, no-store",
+      ...(tags.link && { link: tags.link }),
+    },
   });
+}
 
 const UNSUPPORTED = ["dynamicParams"];
 

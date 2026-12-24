@@ -69,7 +69,9 @@ export function parseHeaders(text: string): HeaderRule[] {
         for (const line of lines) {
           const [, off, name, value] = /^(!\s*)?([^:\s]+)\s*(?::\s*(.*))?$/.exec(line) ?? [];
           if (off) headers.delete(name!);
-          else if (name && value !== undefined) headers.set(name, value);
+          // Cloudflare joins what rules set twice, and a page's own links go with those of the build.
+          else if (name && value !== undefined)
+            headers[/^link$/i.test(name) ? "append" : "set"](name, value);
         }
       },
     }));

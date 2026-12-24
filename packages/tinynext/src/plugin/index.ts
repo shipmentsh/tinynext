@@ -195,12 +195,13 @@ export default function tinynext(options: Options = {}): PluginOption[] {
               ...(onNode && { outDir: path.join(outDir, "client") }),
               rolldownOptions: {
                 input: ids.empty,
-                preserveEntrySignatures: "exports-only" as const,
+                preserveEntrySignatures: "allow-extension" as const,
                 output: {
                   codeSplitting: {
                     groups: [
                       {
                         name: "runtime",
+                        priority: 1,
                         test: /node_modules\/preact\/(dist|hooks)\/|tinynext\/dist\/client\/(loader|wake|jsx)\.js|preact-root-fragment/,
                       },
                     ],

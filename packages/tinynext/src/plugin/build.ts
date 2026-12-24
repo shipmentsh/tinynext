@@ -7,6 +7,7 @@ import type { Plugin, Rollup, ViteBuilder } from "vite";
 import { toDocument } from "../document.js";
 import type { Tags } from "../document.js";
 import type { Listed, Prerendered } from "../server/app.js";
+import { joined } from "./chunks.js";
 import { STYLES } from "./dev.js";
 import { inParallel, makeImages, makesSizes } from "./images.js";
 import { inNode, inWorkerd } from "./render.js";
@@ -14,13 +15,16 @@ import type { Renderer } from "./render.js";
 import { report } from "./report.js";
 import { filesOf, globToRegExp, toGlobs } from "./routes.js";
 import type { RouteFile } from "./routes.js";
-import type { Site } from "./site.js";
+import type { Island, Site } from "./site.js";
+import { hash } from "./sources.js";
 import { findShared, ids, scriptKey, waits } from "./virtual.js";
 import { workerModules } from "./workers.js";
 
 const INLINE = 4096;
 const LIBRARY = /node_modules\/(?!\.)(?!(preact|preact-[\w-]+|tinynext)\/)(?!.*node_modules\/)/;
 const BIG = 8000;
+/** As much of libraries as a component that starts right away can have in the page's script: about 10 KB. */
+const HUGE = 40_000;
 // The names any package could have are only looked for in an import.
 const REACT_19 =
   /\b(use(Optimistic|ActionState|FormStatus)|ViewTransition|addTransitionType)\b|\bimport\b[^;"']*[{,]\s*(cache(Signal)?|requestFormReset|pre(load|init)(Module)?|preconnect|prefetchDNS)\b[^;"']*["']react(-dom)?["']/;
@@ -29,9 +33,9 @@ const WAKE = /tinynext\/dist\/client\/wake\.js$/;
 /** Where a script that waits names the rest of its page's script, until the build knows its files. */
 const REST = /(["'`])tinynext:rest\/(\w+)\1/g;
 /** What's only in a page for code with it. */
-const USED = /\b(useParams|useId|onNavigate)\b/g;
+const USED = /\b(useParams|useId|onNavigate|(?:client|page|offset|screen)[XY])\b/g;
 /** A client component's serialized marker in HTML. */
-const ISLAND_MARKER = /<!--\$[in]\d+(\[.*?\])-->/g;
+const ISLAND_MARKER = /<!--\$(?:i|s?n)\d+(\[.*?\])-->/g;
 
 type Built = Listed & { made: Prerendered };
 type Page = Built & { made: Extract<Prerendered, { kind: "page" }> };
@@ -78,7 +82,10 @@ export function build(site: Site, options: Options): Plugin {
             );
           }
           for (const one of Object.values(bundle))
-            if (one.type === "chunk")
+            if (one.type === "chunk") {
+              // What's left of a library once what nothing uses is out.
+              for (const [id, { renderedLength }] of Object.entries(one.modules))
+                if (LIBRARY.test(id)) site.lengths.set(site.rel(id), renderedLength);
               for (const css of one.viteMetadata?.importedCss ?? []) {
                 const modules = one.moduleIds
                   .map((id) => site.rel(id))
@@ -86,6 +93,7 @@ export function build(site: Site, options: Options): Plugin {
                 site.styles.set(css, modules);
                 for (const file of modules) site.serverCss.add(file);
               }
+            }
         }
         if (name !== "client") return;
         fillRest(bundle);
@@ -174,6 +182,7 @@ async function buildSite(site: Site, builder: ViteBuilder, options: Options) {
       );
     else if (made.kind === "page" && made.keep)
       logger.warn(`  ${at} has revalidate = ${made.keep}, which needs a server: it's built once.`);
+  warnOfStarts(site, (text) => logger.warn(text));
   for (const { path: at, made } of pages)
     if (/<meta property="og:image" content="\/(?!\/)/.test(made.page.head))
       logger.warn(
@@ -269,6 +278,13 @@ function chooseScripts(site: Site, { pages, dynamic }: Plan, routeOf: RouteOf) {
       .filter((file) => routeOf.get(file)!.kind === "page")
       .map((file) => [file, scriptKey(site, islandsOf(site, routeOf.get(file)!))]),
   );
+  site.nested.clear();
+  for (const [{ made }, key] of scriptOf)
+    if (key && made.page.html.includes("<!--$sn")) site.nested.add(key);
+  // What a page made for each request has isn't known yet.
+  for (const key of workerScripts.values())
+    if (key && site.scripts.get(key)!.some((id) => startsLater(site.islands.get(id)!)))
+      site.nested.add(key);
   site.lazy = findLazy(site);
   setFlags(site, pages);
   const resizing = [
@@ -278,6 +294,8 @@ function chooseScripts(site: Site, { pages, dynamic }: Plan, routeOf: RouteOf) {
   site.resizes = site.server && resizing.length > 0;
   return { scriptOf, workerScripts, resizing };
 }
+
+const startsLater = ({ start }: Island) => !!start && start !== "load";
 
 /** The browser's scripts. */
 async function buildClient(site: Site, builder: ViteBuilder, { live }: Plan, scripts: Scripts) {
@@ -296,10 +314,14 @@ async function buildClient(site: Site, builder: ViteBuilder, { live }: Plan, scr
     ? input
     : { empty: ids.empty };
   // A page whose client components can wait loads this first, without Preact.
-  if (Object.keys(input).some((name) => name.startsWith("rest-")))
-    (client.config.build.rolldownOptions.output as Rollup.OutputOptions).codeSplitting = {
-      groups: [{ name: "wake", test: WAKE, priority: 1 }, ...groupsOf(client)],
-    };
+  const wakes = Object.keys(input).some((name) => name.startsWith("rest-"));
+  (client.config.build.rolldownOptions.output as Rollup.OutputOptions).codeSplitting = {
+    groups: [
+      ...(wakes ? [{ name: "wake", test: WAKE, priority: 2 }] : []),
+      ...groupsOf(client),
+      joined(),
+    ],
+  };
   return asOutputs(await builder.build(client))
     .flatMap((one) => one.output)
     .filter((one) => one.type === "chunk");
@@ -325,6 +347,7 @@ async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
   const tagsOf = scriptTags(chunks);
   const cssOf = styleTags(site, output, outDir, routeOf);
   const fontsOf = fontTags(site, output);
+  const idleFontsOf = idleFontTags(site, outDir);
   // What server components import, such as images.
   for (const one of output)
     if (
@@ -337,10 +360,17 @@ async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
 
   const prefetch = speculation(routes, onRequest);
   const liveTag = live.size ? tagsOf("live").foot : "";
+  /** Whether the page's script runs once the page is idle at the latest, as in wake. */
+  const idles = (key: string | null) =>
+    !!key && site.scripts.get(key)!.some((id) => site.islands.get(id)!.start !== "visible");
   const tagsFor = (file: string, key: string | null): Tags => {
     const script = key ? tagsOf(`page-${key}`) : { head: "", foot: "" };
-    return { ...script, head: fontsOf(routeOf.get(file)!) + cssOf(file) + script.head + prefetch };
+    const route = routeOf.get(file)!;
+    const head =
+      fontsOf(route) + cssOf(file) + idleFontsOf(route, idles(key)) + script.head + prefetch;
+    return { ...script, head };
   };
+  const linkFor = (file: string) => toLink(cssOf(file) + fontsOf(routeOf.get(file)!));
 
   const documents = pages.map((page) => {
     const { page: rendered } = page.made;
@@ -376,13 +406,16 @@ async function writeSite(site: Site, builder: ViteBuilder, made: Made) {
     const fetches = built.some(
       (one) => one.file === file && one.made.kind === "dynamic" && one.made.live,
     );
+    const link = linkFor(file);
     site.tags[file] = {
       head: tags.head,
       foot: tags.foot + (fetches ? liveTag : ""),
       ...(part && { part: "/" + part.fileName }),
+      ...(link && { link }),
     };
   }
-  writeHostFiles(outDir, builder.config.publicDir, built, assetsDir);
+  const links = pages.map(({ path: at = "", file }) => [at, linkFor(file)] as const);
+  writeHostFiles(outDir, builder.config.publicDir, { built, links, assetsDir });
   return cssOf;
 }
 
@@ -491,13 +524,24 @@ function islandsOf(site: Site, route: RouteFile) {
   return [...site.islands.values()].filter(({ file }) => reached.has(file)).map(({ id }) => id);
 }
 
+/** Whether a file brings something from next/dynamic. */
+const isDynamic = (site: Site, file: string) =>
+  [...site.reach(file)].some((one) => one.endsWith("dist/next/dynamic.js"));
+
 /** Whether a file brings a library, or something from next/dynamic. */
 const hasLibrary = (site: Site, file: string) =>
-  [...site.reach(file)].some((one) => one.endsWith("dist/next/dynamic.js") || LIBRARY.test(one));
+  isDynamic(site, file) || [...site.reach(file)].some((one) => LIBRARY.test(one));
 
-/** Whether a file and what it brings is more code than it takes to fetch it on its own: about 2 KB, minified and gzipped. */
-const isBig = (site: Site, file: string) =>
-  [...site.reach(file)].reduce((sum, one) => sum + (site.lengths.get(one) ?? 0), 0) > BIG;
+/** How much code a file and what it brings is, or only the libraries it brings. */
+const lengthOf = (site: Site, file: string, only?: RegExp) =>
+  [...site.reach(file)].reduce(
+    (sum, one) => sum + (!only || only.test(one) ? (site.lengths.get(one) ?? 0) : 0),
+    0,
+  );
+
+/** Whether a client component is more code than it takes to fetch it on its own: about 2 KB, minified and gzipped, for one that waits. */
+const isBig = (site: Site, { file, start }: Island) =>
+  start ? lengthOf(site, file) > BIG : lengthOf(site, file, LIBRARY) > HUGE;
 
 /** Client components that aren't in the page's script, but fetched by it. One that starts with the page is in it, and so is a small one that waits, since fetching it later takes another round trip. An error.tsx is fetched when one fails. */
 function findLazy(site: Site) {
@@ -505,12 +549,29 @@ function findLazy(site: Site) {
   return new Set(
     [...site.islands.values()]
       .filter(
-        ({ id, file, start }) =>
-          catchers.has(id) ||
-          (start !== "load" && (hasLibrary(site, file) || (!!start && isBig(site, file)))),
+        (island) =>
+          catchers.has(island.id) ||
+          (island.start !== "load" && (isDynamic(site, island.file) || isBig(site, island))),
       )
       .map(({ id }) => id),
   );
+}
+
+/** Says which client files import one with a start of its own, which they start with them. */
+function warnOfStarts(site: Site, warn: (text: string) => void) {
+  const starts = new Map<string, string>();
+  const files = new Set<string>();
+  for (const { file, start } of site.islands.values()) {
+    files.add(file);
+    if (start && start !== "load") starts.set(file, start);
+  }
+  for (const [file, start] of starts) {
+    const from = [...files].filter((one) => one !== file && site.reach(one).has(file)).sort();
+    if (from.length)
+      warn(
+        `  ${file} has hydrate = "${start}", but starts with the client components that import it: ${from.join(", ")}. A server component can pass it to them as children.`,
+      );
+  }
 }
 
 /** Leaves out of the loader what no page sends to a client component. */
@@ -519,11 +580,16 @@ function setFlags(site: Site, pages: Page[]) {
   const sends = (what: string) =>
     dynamic || pages.some(({ made }) => made.page.html.includes(`{"${what}":`));
   const islands = [...site.islands.values()];
+  const nested = site.nested.size > 0;
   site.flags = {
     SLOTS: sends("$c"),
     ACTIONS: sends("$a"),
     TYPES: sends("$t"),
-    LAZY: site.lazy.size > 0 || islands.some(({ start }) => start === "use" || start === "visible"),
+    NESTED: nested,
+    LAZY:
+      nested ||
+      site.lazy.size > 0 ||
+      islands.some(({ start }) => start === "use" || start === "visible"),
     NAVIGATE: site.uses.has("onNavigate"),
     CATCH: site.catchers().size > 0,
     IDS: site.uses.has("useId") || islands.some(({ file }) => hasLibrary(site, file)),
@@ -532,6 +598,8 @@ function setFlags(site: Site, pages: Page[]) {
     COMMANDS: dynamic || pages.some(({ made }) => /\scommandfor=/i.test(made.page.html)),
     VISIBLE: islands.some(({ start }) => start === "visible"),
     WAITS: islands.some(({ start }) => start !== "load"),
+    FONTS: site.idleFonts.size > 0,
+    POINT: [...site.uses].some((one) => /[XY]$/.test(one)),
   };
 }
 
@@ -626,6 +694,45 @@ function fontTags(site: Site, output: Rollup.RollupOutput["output"]) {
   });
 }
 
+/** Turns on the stylesheet before it once the page has loaded and is idle, which fetches the fonts of text that shows. Those of text that's hidden come last: after the client components when `wait` says the page's script tells (`FONTS`), and else when it's idle again. */
+const idleFonts = (wait: boolean) =>
+  `(l=>{let i=f=>(self.requestIdleCallback||setTimeout)(f,{timeout:2e3}),d=document,h=()=>i(()=>d.fonts.ready.then(()=>{for(let{style:s}of l.sheet.cssRules)d.fonts.load([s.fontStyle||"normal",parseInt(s.fontWeight)||400,"1em",s.fontFamily].join(" ")).catch(()=>{})})),r=()=>{l.media="all";l.sheet?h():l.onload=h},f=()=>i(()=>{l.media="all";WAIT});d.readyState=="complete"?f():addEventListener("load",f);LISTEN})(document.currentScript.previousElementSibling)`
+    .replace("WAIT", wait ? "" : "r()")
+    .replace("LISTEN", wait ? `addEventListener("tinynext:idle",r,{once:true})` : "");
+
+/** Fetches a page's fonts with `load: "idle"` after the rest: without their @font-face rules, their text is in the fallbacks. */
+function idleFontTags(site: Site, outDir: string) {
+  const add = memo((file: string) => {
+    const bytes = fs.readFileSync(file);
+    const { name, ext } = path.parse(file);
+    const to = `${site.assetsDir}/${name}-${hash(bytes)}${ext}`;
+    write(outDir, to, bytes);
+    return to;
+  });
+  const sheetOf = memo((route: RouteFile) => {
+    const reached = new Set<string>();
+    for (const file of filesOf(route)) site.reach(file, reached);
+    const css = [...site.idleFonts]
+      .filter(([one]) => reached.has(one))
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, { css: rules, dir }]) =>
+        rules.replace(
+          /url\("([^"]+)"\)/g,
+          (_, from: string) => `url(/${add(path.resolve(dir, from))})`,
+        ),
+      )
+      .join("\n");
+    if (!css) return "";
+    const to = `${site.assetsDir}/fonts-${hash(css)}.css`;
+    write(outDir, to, css);
+    return `<link rel="stylesheet" href="/${to}" media="not all">`;
+  });
+  return (route: RouteFile, wait: boolean) => {
+    const sheet = sheetOf(route);
+    return sheet && `${sheet}<script>${idleFonts(wait)}</script>`;
+  };
+}
+
 /** Extracts path strings starting with `/` from serialized island props in HTML. */
 function sentPaths(html: string) {
   const paths: string[] = [];
@@ -701,21 +808,57 @@ function redirectPage(to: string) {
   return `<!doctype html><meta charset="utf-8"><title>Redirecting</title><meta name="robots" content="noindex"><link rel="canonical" href="${url}"><meta http-equiv="refresh" content="0;url=${url}"><a href="${url}">${url}</a>`;
 }
 
+/** Cloudflare takes 100 rules in `_headers`, with lines of 2,000 characters. */
+const MAX_HEADERS = 100;
+const MAX_LINE = 2000;
+
+/** The styles and fonts in a page's tags as a `Link` header, which Cloudflare's Early Hints sends before the page. */
+function toLink(tags: string) {
+  let link = "";
+  for (const [, rel, href] of tags.matchAll(/<link rel="(stylesheet|preload)" href="([^"]+)"/g)) {
+    const as = rel === "stylesheet" ? "style" : "font; crossorigin";
+    const next = `${link && link + ", "}<${href}>; rel=preload; as=${as}`;
+    if (`  Link: ${next}`.length > MAX_LINE) break;
+    link = next;
+  }
+  return link;
+}
+
+const depth = (at: string) => at.split("/").filter(Boolean).length;
+
+interface HostFiles {
+  built: Built[];
+  /** The `Link` header of each built page. */
+  links: (readonly [path: string, link: string])[];
+  assetsDir: string;
+}
+
 /** `_headers` and `_redirects`, which Cloudflare and others read. The site's own come first. */
-function writeHostFiles(outDir: string, publicDir: string, built: Built[], assetsDir: string) {
-  const add = (name: string, parts: string[]) => {
+function writeHostFiles(outDir: string, publicDir: string, { built, links, assetsDir }: HostFiles) {
+  const ownOf = (name: string) => {
     const file = path.join(publicDir, name);
-    const own = publicDir && fs.existsSync(file) ? [fs.readFileSync(file, "utf8").trimEnd()] : [];
-    if (parts.length) write(outDir, name, [...own, ...parts].join("\n\n") + "\n");
+    return publicDir && fs.existsSync(file) ? fs.readFileSync(file, "utf8").trimEnd() : "";
   };
-  add("_headers", [
+  const add = (name: string, parts: string[]) => {
+    const own = ownOf(name);
+    if (parts.length) write(outDir, name, [...(own ? [own] : []), ...parts].join("\n\n") + "\n");
+  };
+  const headers = [
     `/${assetsDir}/*\n  Cache-Control: public, max-age=31536000, immutable`,
     ...built.flatMap(({ made, path: at }) =>
       made.kind === "file" && Object.keys(made.headers).length
         ? [[at, ...Object.entries(made.headers).map((one) => "  " + one.join(": "))].join("\n")]
         : [],
     ),
-  ]);
+  ];
+  const left = MAX_HEADERS - headers.length - (ownOf("_headers").match(/^[^\s#]/gm)?.length ?? 0);
+  // The top pages come first when there isn't room for all. In a rule, * and : stand for any text.
+  const hints = links
+    .filter(([at, link]) => link && at !== "/404" && !/[*:]/.test(at))
+    .sort(([a], [b]) => depth(a) - depth(b))
+    .slice(0, Math.max(0, left))
+    .map(([at, link]) => `${at}\n  Link: ${link}`);
+  add("_headers", [...headers, ...hints]);
   const redirects = built.flatMap(({ made, path: at }) =>
     made.kind === "redirect" ? [`${at} ${made.to} ${made.status}`] : [],
   );
