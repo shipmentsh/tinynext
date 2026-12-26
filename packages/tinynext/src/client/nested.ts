@@ -72,7 +72,14 @@ class Later extends Component<Props> {
       });
     };
     let begun: Promise<void> | undefined;
-    const begin = () => (begun ??= load($.ids).then(go).catch(reportError));
+    // One that can't be fetched gives a click it held back to what it's in.
+    const fail = (error: unknown) => {
+      place.started = true;
+      for (const stop of stops) stop();
+      replay(place);
+      throw error;
+    };
+    const begin = () => (begun ??= load($.ids).then(go, fail).catch(reportError));
     place.near = () => void load($.ids).catch(reportError);
     // Started in the same event when it's fetched already.
     place.use = () => (isLoaded($.ids) ? go() : void begin());

@@ -670,6 +670,21 @@ test(
   },
 );
 
+test(
+  "a click on one in another's JSX that can't be fetched reaches what it's in",
+  { tag: "@build" },
+  async ({ page, errors }) => {
+    await scriptsOf(page, false);
+    await page.route(/\/assets\/heavy-/, (route) => route.abort());
+    await page.goto("/starts/unfetched");
+    await expect(page.locator("#tally")).toHaveAttribute("data-started", "true");
+    await page.locator("#heavy").click();
+    await expect(page.locator("#tally")).toHaveAttribute("data-clicks", "1");
+    // Its file failing to load, as it should here.
+    errors.length = 0;
+  },
+);
+
 for (const path of ["/idle-font", "/idle-font/last"])
   test(`a font can wait until the page is idle: ${path}`, { tag: "@build" }, async ({ page }) => {
     const fetched: string[] = [];

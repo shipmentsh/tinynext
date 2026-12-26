@@ -76,7 +76,7 @@ function onEvent(event: Event) {
   } else if (type === "click") {
     place.clicked = buttonAt(target as Element);
     if (POINT) place.click = event;
-    // What it's in hears the second.
+    // Only one in another's JSX has isHidden: what it's in hears the click once it starts.
     if (NESTED && place.clicked && place.isHidden) event.stopImmediatePropagation();
   } else {
     place.used = target;

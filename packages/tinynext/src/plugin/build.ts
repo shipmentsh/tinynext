@@ -24,7 +24,7 @@ const INLINE = 4096;
 const LIBRARY = /node_modules\/(?!\.)(?!(preact|preact-[\w-]+|tinynext)\/)(?!.*node_modules\/)/;
 const BIG = 8000;
 /** As much of libraries as a component that starts right away can have in the page's script: about 10 KB. */
-const HUGE = 40_000;
+const HUGE = 40000;
 // The names any package could have are only looked for in an import.
 const REACT_19 =
   /\b(use(Optimistic|ActionState|FormStatus)|ViewTransition|addTransitionType)\b|\bimport\b[^;"']*[{,]\s*(cache(Signal)?|requestFormReset|pre(load|init)(Module)?|preconnect|prefetchDNS)\b[^;"']*["']react(-dom)?["']/;
